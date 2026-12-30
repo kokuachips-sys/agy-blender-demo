@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.16.0 — Hardening v2: Safe Non-HUD Screencast, inverted_safe(), Localized Nodes, Euler Order, & --no-save:
+Versi: 0.17.0 — Hardening v3: sanitize_render_scene() Anti-Perangkap Border/VSE/DOF, Symlink Sandbox & GN 5.x:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.16.0"
+CORE_VERSION = "0.17.0"
 
 _I18N = {
     "id": {
@@ -877,6 +877,30 @@ def validate_dimensions(specs, out_json_path=None, meta=None):
     return summary
 
 
+def sanitize_render_scene(scene=None, cam=None):
+    """Normalkan pengaturan render scene pihak ketiga agar bebas crash border-crop, strip VSE, compositor rusak, & DOF buram."""
+    sc = scene or bpy.context.scene
+    rd = sc.render
+    rd.use_border = False
+    rd.use_crop_to_border = False
+    rd.pixel_aspect_x = 1.0
+    rd.pixel_aspect_y = 1.0
+    rd.use_sequencer = False
+    rd.use_compositing = False
+    if hasattr(rd, "use_multiview"):
+        rd.use_multiview = False
+    if hasattr(rd, "film_transparent"):
+        rd.film_transparent = False
+    if hasattr(rd, "use_simplify"):
+        rd.use_simplify = False
+    c = cam or sc.camera
+    if c is not None and getattr(c, "data", None) is not None and hasattr(c.data, "dof"):
+        try:
+            c.data.dof.use_dof = False
+        except Exception:
+            pass
+
+
 def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine="BLENDER_EEVEE", front_axis="-Y", margin=1.45):
     """Render 4 sudut (Depan 3/4, Belakang 3/4, Samping, Atas 3/4) sesuai front_axis menjadi 1 grid 2x2 tanpa PIL."""
     sc = bpy.context.scene
@@ -887,6 +911,7 @@ def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine=
     orig_loc = cam.location.copy()
     orig_rot = cam.rotation_euler.copy()
     orig_rx, orig_ry, orig_pct = sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage
+    sanitize_render_scene(sc, cam)
 
     b = compute_bounds(targets, include_hidden=False)
     if b["size"].length < 1e-6:
@@ -977,6 +1002,7 @@ def render_detail_shot(targets, out_path, view_dir=(0.62, -0.70, 0.36), margin=1
     orig_loc = cam.location.copy()
     orig_rot = cam.rotation_euler.copy()
     orig_rx, orig_ry, orig_pct = sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage
+    sanitize_render_scene(sc, cam)
     try:
         b = compute_bounds(targets, include_hidden=False)
         if b["size"].length < 1e-6:

@@ -257,7 +257,8 @@ def main():
             for kp in fc.keyframe_points:
                 kp.interpolation = "LINEAR"
 
-    # Konfigurasi EEVEE cepat & tajam + FFmpeg H.264 MP4 bawaan Blender
+    # Konfigurasi EEVEE cepat & tajam + FFmpeg H.264 MP4 bawaan Blender (normalkan perangkap border/VSE/DOF!)
+    core.sanitize_render_scene(sc, cam_obj)
     sc.render.engine = "BLENDER_EEVEE"
     if hasattr(sc, "eevee") and hasattr(sc.eevee, "taa_render_samples"):
         sc.eevee.taa_render_samples = int(cfg["samples"])

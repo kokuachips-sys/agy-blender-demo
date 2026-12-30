@@ -7,7 +7,7 @@ cd /d "%REPO_DIR%"
 
 echo ==============================================================
 echo   Upload ^& Update Plugin: agy-blender-demo -^> GitHub
-echo   Folder : %REPO_DIR%
+echo   Folder : "%REPO_DIR%"
 echo ==============================================================
 echo.
 

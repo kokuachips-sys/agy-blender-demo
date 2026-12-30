@@ -473,8 +473,41 @@ def _collect_modifier_support_objects(kept_objs, arm_names):
                     if isinstance(col_ref, bpy.types.Collection):
                         for o_ref in col_ref.all_objects:
                             _add_ref(o_ref)
-            if mod.type == "NODES" and hasattr(mod, "keys"):
-                for k in mod.keys():
+            if mod.type == "NODES":
+                # Blender 4.x / 5.x: introspeksi resmi socket interface & node ObjectInfo/CollectionInfo (Blender 5.x melepas mod.keys())
+                ng = getattr(mod, "node_group", None)
+                if ng is not None:
+                    iface = getattr(ng, "interface", None)
+                    for item in getattr(iface, "items_tree", []):
+                        if getattr(item, "item_type", "") == "SOCKET" and getattr(item, "in_out", "") == "INPUT":
+                            st = str(getattr(item, "socket_type", ""))
+                            ident = getattr(item, "identifier", None)
+                            if ident and ("Object" in st or "Collection" in st):
+                                try:
+                                    val = mod[ident]
+                                except Exception:
+                                    val = None
+                                if isinstance(val, bpy.types.Object):
+                                    _add_ref(val)
+                                elif isinstance(val, bpy.types.Collection):
+                                    for o_ref in val.all_objects:
+                                        _add_ref(o_ref)
+                    for node in getattr(ng, "nodes", []):
+                        if node.type == "OBJECT_INFO":
+                            sock = node.inputs.get("Object")
+                            if sock is not None and not sock.is_linked:
+                                _add_ref(getattr(sock, "default_value", None))
+                        elif node.type == "COLLECTION_INFO":
+                            sock = node.inputs.get("Collection")
+                            col_val = getattr(sock, "default_value", None) if (sock is not None and not sock.is_linked) else None
+                            if isinstance(col_val, bpy.types.Collection):
+                                for o_ref in col_val.all_objects:
+                                    _add_ref(o_ref)
+                try:
+                    mod_keys = list(mod.keys())
+                except Exception:
+                    mod_keys = []
+                for k in mod_keys:
                     try:
                         val = mod[k]
                     except Exception:
@@ -859,13 +892,29 @@ def _inspect_and_prepare_source_blend(cfg):
                 else:
                     o.material_slots[0].material = default_mat
 
-    # Hapus objek pengganggu (studio lama/collision/hidden) dari salinan source_model.blend agar ringan & bersih!
-    for o in list(bpy.context.scene.objects):
+    # Hapus scene cadangan tak terpakai, objek pengganggu, & data orphan agar source_model.blend ramping & bersih!
+    active_sc = bpy.context.scene
+    for other_sc in list(bpy.data.scenes):
+        if other_sc != active_sc:
+            try:
+                bpy.data.scenes.remove(other_sc, do_unlink=True)
+            except Exception:
+                pass
+    for o in list(bpy.data.objects):
         if o.name not in keep_all_names:
             try:
                 bpy.data.objects.remove(o, do_unlink=True)
             except Exception:
                 pass
+    try:
+        bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
+    except TypeError:
+        try:
+            bpy.data.orphans_purge(do_recursive=True)
+        except Exception:
+            pass
+    except Exception:
+        pass
     bpy.context.view_layer.update()
 
     # Simpan source_model.blend yang sudah bersih, ter-pack teksturnya, ter-ground & terpusat (atomic!)

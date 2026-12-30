@@ -2,6 +2,17 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.17.0] — 2026-12-30
+
+### Fixed & Hardened (7 Perbaikan Kritis & Keamanan dari Torture-Test Blender 5.3 & Symlink Audit)
+- **Fix Crash Geometry Nodes di Blender 5.3 (`import_blend_to_demo.py`):** mengganti panggilan `mod.keys()` yang memicu `TypeError: bpy_struct.keys(): this type doesn't support IDProperties` di Blender 5.x dengan introspeksi resmi `node_group.interface.items_tree` + pemindaian node `OBJECT_INFO`/`COLLECTION_INFO` (dengan fallback `try/except` untuk Blender 4.x).
+- **Anti-Perangkap Render Scene `core.sanitize_render_scene()` (`blender_demo_core.py` `v0.17.0`, `render_hq.py`, `render_sheet.py`, `render_turntable.py`):** otomatis menormalkan `use_border=False`, `use_crop_to_border=False`, `pixel_aspect=1.0`, `use_sequencer=False` (VSE), `use_compositing=False`, `use_multiview=False`, `film_transparent=False`, `use_simplify=False`, & `dof.use_dof=False` — mencegah crash `TypeError: expected sequence size` di Contact Sheet serta hasil buram/terpotong pada HQ & Turntable.
+- **Proteksi Symlink / Windows Junction Escape (`main.mjs`):** menambahkan validasi `realpathSync()` (`isPathInsideReal`) di seluruh endpoint file (`preview`, `project-preview`, `video`, `project-video`, `chapters`, `plan-get`, `plan`, `resolveSafeProjectDir`) serta melewati symlink pada `copyDirClean()` (`Export ZIP`).
+- **Blender Headless `--python-exit-code 1` + Validasi `output_dir` File + Unified Lock (`main.mjs`):** menambahkan `--python-exit-code 1` pada seluruh 8 panggilan headless `blender.exe` (mencegah exit code palsu `0` saat exception Python), menolak `output_dir` yang menunjuk file (`HTTP 400`), & menyatukan `isProjectBusy(slug)` untuk mencegah konflik `delete`/`import`/`create-sample`/`sync-runtime` (`HTTP 409`).
+- **Preservasi Kunci Kalibrasi Kustom pada `PUT /api/calibration` (`main.mjs`):** `sanitizeCalibration()` kini me-merge di atas `loadGlobalCalibration()` sehingga kunci kustom seperti `props_tab_x` dan `OBJECT` tidak terhapus saat menyimpan 7 kolom kalibrasi di UI Studio.
+- **Multi-Scene & Orphan Data Purge (`import_blend_to_demo.py`):** menghapus scene cadangan tak terpakai dan menjalankan `bpy.data.orphans_purge(do_recursive=True)` sebelum menyimpan `source_model.blend` agar paket demo portabel jauh lebih ramping.
+- **Polish Skrip Windows (`install.ps1`, `Upload ke GitHub.bat`):** penggunaan `-LiteralPath` (aman bagi path mengandung `[kurung siku]`), ikut menyalin `SECURITY.md`, upgrade otomatis `.vbs` lama ke UTF-16 LE Unicode, & proteksi kutip `"%REPO_DIR%"` saat `echo`.
+
 ## [0.16.0] — 2026-12-30
 
 ### Fixed & Hardened (10 Perbaikan Mendalam dari Pengujian Stress-Test, Fuzzing & Visual Langsung)

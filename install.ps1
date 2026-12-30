@@ -49,6 +49,7 @@ $CopyFiles = @(
     "setup-desktop-autostart.ps1",
     "README.md",
     "CHANGELOG.md",
+    "SECURITY.md",
     "LICENSE"
 )
 $CopyDirs = @(
@@ -61,55 +62,68 @@ $CopyDirs = @(
 foreach ($dirName in $CopyDirs) {
     $srcDir = Join-Path $RepoRoot $dirName
     $dstDir = Join-Path $PluginDest $dirName
-    if (Test-Path $dstDir) {
+    if (Test-Path -LiteralPath $dstDir) {
         try {
-            Remove-Item -Path $dstDir -Recurse -Force -ErrorAction Stop
+            Remove-Item -LiteralPath $dstDir -Recurse -Force -ErrorAction Stop
         } catch {
             # Jika folder terkunci (misal saat self-update -SkipStudioRestart), timpa file di tempat dengan aman
         }
     }
-    if (Test-Path $srcDir) {
-        if (Test-Path $dstDir) {
+    if (Test-Path -LiteralPath $srcDir) {
+        if (Test-Path -LiteralPath $dstDir) {
             Copy-Item -Path (Join-Path $srcDir "*") -Destination $dstDir -Recurse -Force
         } else {
-            Copy-Item -Path $srcDir -Destination $dstDir -Recurse -Force
+            Copy-Item -LiteralPath $srcDir -Destination $dstDir -Recurse -Force
         }
     }
 }
 
 foreach ($fileName in $CopyFiles) {
     $srcFile = Join-Path $RepoRoot $fileName
-    if (Test-Path $srcFile) {
-        Copy-Item -Path $srcFile -Destination (Join-Path $PluginDest $fileName) -Force
+    if (Test-Path -LiteralPath $srcFile) {
+        Copy-Item -LiteralPath $srcFile -Destination (Join-Path $PluginDest $fileName) -Force
     }
 }
 
 # Bersihkan __pycache__ jika sempat terbawa
-Get-ChildItem -Path $PluginDest -Directory -Filter "__pycache__" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+Get-ChildItem -LiteralPath $PluginDest -Directory -Filter "__pycache__" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 
 # Seed pengaturan global hanya jika belum ada (atau diminta -ResetSettings)
 $DefaultSettingsSrc = Join-Path $RepoRoot "settings.default.json"
-if ($ResetSettings -or (-not (Test-Path $SettingsPath))) {
-    Copy-Item -Path $DefaultSettingsSrc -Destination $SettingsPath -Force
+if ($ResetSettings -or (-not (Test-Path -LiteralPath $SettingsPath))) {
+    Copy-Item -LiteralPath $DefaultSettingsSrc -Destination $SettingsPath -Force
     Write-Host "[OK] Pengaturan awal dibuat: $SettingsPath" -ForegroundColor Green
 } else {
     Write-Host "[OK] Pengaturan pengguna dipertahankan: $SettingsPath" -ForegroundColor Green
 }
 
 # Hapus duplikat skill standalone lama agar tidak bentrok dengan skill bawaan plugin
-if ((-not $KeepLegacySkill) -and (Test-Path $LegacySkillDir)) {
-    Remove-Item -Path $LegacySkillDir -Recurse -Force
+if ((-not $KeepLegacySkill) -and (Test-Path -LiteralPath $LegacySkillDir)) {
+    Remove-Item -LiteralPath $LegacySkillDir -Recurse -Force
     Write-Host "[OK] Duplikat skill lama dibersihkan: $LegacySkillDir" -ForegroundColor Yellow
 }
 
 if ($WithDesktopAndAutoStart) {
     & (Join-Path $PluginDest "setup-desktop-autostart.ps1") -StartNow
 } else {
-    # Jika ikon lokal sudah terpasang, ikut perbarui agar selalu sinkron
+    # Jika ikon lokal sudah terpasang, ikut perbarui agar selalu sinkron & upgrade .vbs lama ke UTF-16 LE Unicode
     $IconsIco = Join-Path $ConfigRoot "icons\agy-blender-demo.ico"
     $NewIco = Join-Path $PluginDest "assets\agy-blender-demo.ico"
     if ((Test-Path -LiteralPath $IconsIco) -and (Test-Path -LiteralPath $NewIco)) {
         Copy-Item -LiteralPath $NewIco -Destination $IconsIco -Force
+    }
+    $startupVbs = Join-Path ([Environment]::GetFolderPath("Startup")) "agy-blender-demo.vbs"
+    $openVbs = Join-Path $ConfigRoot "icons\open-blender-studio.vbs"
+    foreach ($vbsFile in @($startupVbs, $openVbs)) {
+        if (Test-Path -LiteralPath $vbsFile) {
+            try {
+                $rawB = [System.IO.File]::ReadAllBytes($vbsFile)
+                if ($rawB.Length -ge 2 -and -not ($rawB[0] -eq 0xFF -and $rawB[1] -eq 0xFE)) {
+                    $vbsTxt = [System.IO.File]::ReadAllText($vbsFile, [System.Text.Encoding]::Default)
+                    [System.IO.File]::WriteAllText($vbsFile, $vbsTxt, [System.Text.Encoding]::Unicode)
+                }
+            } catch {}
+        }
     }
     # Smart auto-restart jika Blender Demo Studio standalone sebelumnya sedang aktif di background
     # Pakai Win32_Process.Create agar proses persisten tidak ikut mati saat shell/agent pemanggil selesai!

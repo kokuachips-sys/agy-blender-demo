@@ -121,6 +121,7 @@ def main():
         floor_obj.location.x = b["center"].x
         floor_obj.location.y = b["center"].y
 
+    core.sanitize_render_scene(sc, sc.camera)
     parent = os.path.dirname(out_png)
     if parent:
         os.makedirs(parent, exist_ok=True)

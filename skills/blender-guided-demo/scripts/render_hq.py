@@ -246,6 +246,7 @@ def main():
             core.setup_studio_stage(targets, studio_col, stage=stg, mat_floor=floor_mat if stg == "floor" else None, front_axis=front_axis)
 
     _ensure_camera_clip_and_floor(sc.camera, res_x, res_y)
+    core.sanitize_render_scene(sc, sc.camera)
 
     engine_used, dev_label = _configure_cycles(sc, samples, device_pref)
     sc.render.resolution_x = res_x

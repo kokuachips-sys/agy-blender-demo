@@ -202,6 +202,28 @@ jobs:
                   assert.equal(headVid.status, 200);
                   assert.equal(headVid.headers.get('accept-ranges'), 'bytes');
                   assert.equal(headVid.headers.get('content-length'), '1024');
+                  // Regression tests (v0.17.0): junction/symlink escape blocked, output_dir file rejected (400), partial calibration preserves custom keys
+                  const secretOut = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ci-sec-'));
+                  try {
+                    fs.writeFileSync(path.join(secretOut, 'secret.png'), 'SECRET');
+                    fs.symlinkSync(secretOut, path.join(pDir, 'renders', 'esc_junc'), 'junction');
+                    const escGet = await fetch(base + '/api/preview?project=ci_demo&file=renders/esc_junc/secret.png');
+                    assert.equal(escGet.status, 404, 'Junction escape GET must be blocked');
+                    const escPost = await fetch(base + '/api/project-preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'ci_demo', file: 'renders/esc_junc/secret.png' }) });
+                    assert.equal(escPost.status, 404, 'Junction escape POST must be blocked');
+                    const fakeFile = path.join(secretOut, 'not_a_dir.txt');
+                    fs.writeFileSync(fakeFile, 'x');
+                    const fileOutRes = await fetch(base + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ output_dir: fakeFile }) });
+                    assert.equal(fileOutRes.status, 400, 'File path output_dir must return 400');
+                    await fetch(base + '/api/calibration', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ props_tab_x: 24, props_tabs_from_top: { OBJECT: 277 } }) });
+                    const calMerge = await (await fetch(base + '/api/calibration', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ props_tabs_from_top: { WORLD: 199 } }) })).json();
+                    assert.equal(calMerge.calibration.props_tab_x, 24);
+                    assert.equal(calMerge.calibration.props_tabs_from_top.OBJECT, 277);
+                    assert.equal(calMerge.calibration.props_tabs_from_top.WORLD, 199);
+                    await fetch(base + '/api/calibration/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                  } finally {
+                    fs.rmSync(secretOut, { recursive: true, force: true });
+                  }
                 } finally {
                   await fetch(base + '/api/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
                   fs.rmSync(tmpOut, { recursive: true, force: true });
