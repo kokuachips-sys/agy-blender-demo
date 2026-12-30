@@ -62,21 +62,14 @@ def main():
 
     bpy.ops.object.select_all(action="DESELECT")
     selected_count = 0
+    selected_names = set()
     has_armature = False
     for obj in pool:
         if obj.name in studio_names:
             continue
-        if obj.name.startswith("Cutter_"):
+        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_mod_support")):
             continue
         if obj.type == "ARMATURE":
-            if obj.name in referenced_armatures:
-                obj.hide_viewport = False
-                try:
-                    obj.select_set(True)
-                    selected_count += 1
-                    has_armature = True
-                except RuntimeError:
-                    pass
             continue
         if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT", "EMPTY"):
             continue
@@ -85,6 +78,27 @@ def main():
         try:
             obj.select_set(True)
             selected_count += 1
+            selected_names.add(obj.name)
+        except RuntimeError:
+            pass
+
+    # Pastikan semua Armature yang dirujuk mesh terekspor meski berada di luar koleksi Model_Utama (mis. scene root / Rig)
+    for arm_name in sorted(referenced_armatures):
+        arm = bpy.data.objects.get(arm_name)
+        if arm is None or arm.type != "ARMATURE" or arm.name in selected_names:
+            continue
+        arm.hide_viewport = False
+        arm.hide_render = False
+        if arm.name not in bpy.context.view_layer.objects:
+            try:
+                bpy.context.scene.collection.objects.link(arm)
+            except RuntimeError:
+                pass
+        try:
+            arm.select_set(True)
+            selected_count += 1
+            selected_names.add(arm.name)
+            has_armature = True
         except RuntimeError:
             pass
 

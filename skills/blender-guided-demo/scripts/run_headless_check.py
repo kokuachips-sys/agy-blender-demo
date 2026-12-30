@@ -16,12 +16,25 @@ import bpy
 
 def _parse_args():
     if "--" not in sys.argv:
-        raise SystemExit("Usage: blender --background --factory-startup --python run_headless_check.py -- <demo_dir> [--render-sheet] [--export-srt]")
+        raise SystemExit("Usage: blender --background --factory-startup --python run_headless_check.py -- <demo_dir> [--render-sheet] [--export-srt] [--no-save | --save-blend]")
     args = sys.argv[sys.argv.index("--") + 1:]
     demo_dir = os.path.abspath(args[0])
     render_sheet = "--render-sheet" in args
     export_srt = "--export-srt" in args
-    return demo_dir, render_sheet, export_srt
+    no_save = "--no-save" in args
+    save_blend = "--save-blend" in args
+    return demo_dir, render_sheet, export_srt, no_save, save_blend
+
+
+def _has_existing_result_blend(demo_dir):
+    try:
+        for fn in os.listdir(demo_dir):
+            low = fn.lower()
+            if low.endswith(".blend") and low != "source_model.blend":
+                return True
+    except OSError:
+        pass
+    return False
 
 
 def _load_module(name, path):
@@ -33,7 +46,7 @@ def _load_module(name, path):
 
 
 def main():
-    demo_dir, render_sheet, export_srt = _parse_args()
+    demo_dir, render_sheet, export_srt, no_save, save_blend = _parse_args()
     if demo_dir not in sys.path:
         sys.path.insert(0, demo_dir)
 
@@ -57,10 +70,22 @@ def main():
         raise SystemExit(f"[FAIL] Tidak ditemukan subclass core.DemoDirector di {demo_path}")
 
     bpy.ops.wm.read_factory_settings(use_empty=False)
+    # Jangan ciptakan file sampah *.blend1 saat penyimpanan headless
+    try:
+        bpy.context.preferences.filepaths.save_version = 0
+    except Exception:
+        pass
     director = director_cls()
     director.move_mouse = False
     director.save_shot = None
     director.opts["export_srt"] = False  # diekspor sekali di akhir runner bila --export-srt aktif
+    # Hormati .blend hasil editan user: hanya timpa bila --save-blend aktif atau file hasil belum ada
+    if no_save:
+        director.opts["no_save"] = True
+    elif save_blend:
+        director.opts["no_save"] = False
+    else:
+        director.opts["no_save"] = _has_existing_result_blend(demo_dir)
     director.build_timeline()
     if not director.queue:
         print("[CHECK] FAILED — timeline kosong (0 phases)!", flush=True)
@@ -110,6 +135,7 @@ def main():
             and (o.hide_viewport or o.hide_render)
             and not o.name.startswith("Cutter_")
             and not bool(o.get("_demo_cutaway"))
+            and not bool(o.get("_demo_mod_support"))
         ]
         if hidden_real:
             print(f"[CHECK] FAILED — objek model masih tersembunyi di akhir demo: {hidden_real}", flush=True)

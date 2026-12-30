@@ -59,11 +59,11 @@ Semua gambar berikut dihasilkan secara prosedural langsung di Blender 5.3 melalu
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>Core Engine v0.15.0 &amp; PBR v0.5.0</h3>
+      <h3>Core Engine v0.16.0 &amp; PBR v0.5.1</h3>
       <ul>
         <li>Proyeksi kursor 3D &amp; tombol UI sadar <strong>Per-Monitor DPI v2</strong> dengan <strong>kalibrasi 3 lapis</strong>, <strong>i18n HUD (ID/EN)</strong>, generator subtitle <strong>.SRT &amp; YouTube Chapters</strong>, rotasi <code>QUATERNION</code>, serta NumPy calibration &amp; O(N) audit.</li>
         <li>Animasi lengkap: Scale Reveal (<code>click_each</code>), Slide Assembly, Mesh Build per-face, Tube/Curve, Modifier Ramp, Boolean Multi-Cutter, <strong>Real Edit Mode</strong>, Uji Mekanis, Wireframe, PBR Bertahap, Studio 4-Lampu, &amp; Orbit 360°.</li>
-        <li>Library PBR <code>v0.5.0</code>: kayu, logam (termasuk <code>brushed_aluminum</code> &amp; <code>brushed_steel</code>), <strong>serat karbon twill</strong> (<code>make_carbon_fiber</code>), cat mobil clearcoat + orange-peel + <code>metallic_flakes</code>, kaca EEVEE 5.x, karet, plastik grain, kain, kulit, beton, keramik, &amp; emisi.</li>
+        <li>Library PBR <code>v0.5.1</code>: kayu, logam (termasuk <code>brushed_aluminum</code> &amp; <code>brushed_steel</code>), <strong>serat karbon twill</strong> (<code>make_carbon_fiber</code>), cat mobil clearcoat + orange-peel + <code>metallic_flakes</code>, kaca EEVEE 5.x, karet, plastik grain, kain, kulit, beton, keramik, &amp; emisi.</li>
       </ul>
     </td>
   </tr>
@@ -91,7 +91,7 @@ flowchart LR
     R --> CFG
     R --> GEN["Generasi model_geometry.py & model_demo.py"]
     GEN --> QA["Headless-First QA (run_headless_check.py + Contact Sheet)"]
-    QA -->|"[AUDIT] PASS"| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.14.0)"]
+    QA -->|"[AUDIT] PASS"| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.16.0)"]
     OUT --> BL["Blender 4.x / 5.x + Win32 Cursor & HUD + .blend"]
 ```
 

@@ -19,6 +19,9 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
+import blender_demo_core as core
+import blender_demo_materials as matlib
+
 
 def _parse_args():
     if "--" not in sys.argv:
@@ -152,21 +155,41 @@ def main():
                 obj.visible_camera = False
             except Exception:
                 pass
-        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")):
+        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")) or bool(obj.get("_demo_mod_support")):
             obj.hide_render = True
             obj.hide_viewport = True
 
     center, size, radius = _compute_visible_bounds()
 
-    # Perluas Lantai_Studio sementara agar garis cakrawala menghilang mulus seperti infinite cyclorama studio
+    # Fallback lampu & lantai otomatis jika .blend mentah belum memiliki pencahayaan (anti-video gelap!)
+    has_active_light = any(o.type == "LIGHT" and not o.hide_render and not o.hide_viewport for o in sc.objects)
+    if not has_active_light:
+        model_col = bpy.data.collections.get("Model_Utama")
+        targets = model_col if model_col is not None else [
+            o for o in sc.objects
+            if o.type in ("MESH", "CURVE", "SURFACE", "FONT")
+            and not o.hide_render
+            and not o.hide_viewport
+            and not o.name.startswith("Lantai_Studio")
+        ]
+        studio_col = core.ensure_collection("Studio")
+        floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio")
+        inferred_front = cfg["front_axis"] or "-Y"
+        for stg in ("floor", "key", "fill", "rim"):
+            core.setup_studio_stage(targets, studio_col, stage=stg, mat_floor=floor_mat if stg == "floor" else None, front_axis=inferred_front)
+
+    # Perluas & pusatkan Lantai_Studio sementara agar garis cakrawala menghilang mulus seperti infinite cyclorama
     floor_obj = bpy.data.objects.get("Lantai_Studio")
     if floor_obj is not None and floor_obj.type == "MESH":
-        cur_w = max(1.0, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
-        want_w = max(36.0, radius * 42.0)
+        bpy.context.view_layer.update()
+        cur_w = max(0.01, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
+        want_w = max(48.0, radius * 60.0)
         if cur_w < want_w:
             mult = want_w / cur_w
             floor_obj.scale.x *= mult
             floor_obj.scale.y *= mult
+        floor_obj.location.x = center.x
+        floor_obj.location.y = center.y
 
     start_yaw = _detect_front_yaw(blend_path, cfg["front_axis"])
     elev = math.radians(cfg["pitch_deg"])

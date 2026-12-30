@@ -92,9 +92,9 @@ Start-Process `$studioUrl
 "@
 Set-Content -LiteralPath $OpenPs1 -Value $openPs1Content -Encoding UTF8
 
-# 2. Wrapper VBS agar klik shortcut Desktop tidak memunculkan kilatan jendela PowerShell hitam
+# 2. Wrapper VBS (UTF-16 LE Unicode agar aman untuk username Windows non-ASCII) agar klik shortcut tidak memunculkan jendela hitam
 $openVbsContent = "Set WshShell = CreateObject(""WScript.Shell"")`r`nWshShell.Run ""powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """"$OpenPs1"""""", 0, False`r`n"
-[System.IO.File]::WriteAllText($OpenVbs, $openVbsContent, [System.Text.Encoding]::ASCII)
+[System.IO.File]::WriteAllText($OpenVbs, $openVbsContent, [System.Text.Encoding]::Unicode)
 
 # 3. Shortcut Desktop dengan ikon kustom
 if (-not $NoDesktopShortcut) {
@@ -112,10 +112,10 @@ if (-not $NoDesktopShortcut) {
     Write-Host "[OK] Shortcut Desktop dibuat: $DesktopLnk" -ForegroundColor Green
 }
 
-# 4. Auto-Start saat login Windows (sama seperti agy-byom.vbs & 9router.vbs)
+# 4. Auto-Start saat login Windows (UTF-16 LE Unicode, sama seperti agy-byom.vbs & 9router.vbs)
 if (-not $NoAutoStart) {
     $startupVbsContent = "Set WshShell = CreateObject(""WScript.Shell"")`r`nWshShell.Run """"""$NodeExe"""" """"$StudioJs"""" --standalone"", 0, False`r`n"
-    [System.IO.File]::WriteAllText($StartupVbs, $startupVbsContent, [System.Text.Encoding]::ASCII)
+    [System.IO.File]::WriteAllText($StartupVbs, $startupVbsContent, [System.Text.Encoding]::Unicode)
     Write-Host "[OK] Auto-Start Windows dibuat: $StartupVbs" -ForegroundColor Green
 }
 

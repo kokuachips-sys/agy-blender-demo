@@ -7,7 +7,7 @@ Versi: 0.5.0 — Zero dependensi eksternal, zero deprecation warning, Object-spa
 """
 import bpy
 
-MATERIALS_VERSION = "0.5.0"
+MATERIALS_VERSION = "0.5.1"
 
 
 def ensure_nodes(datablock):
@@ -33,19 +33,31 @@ def _set_input(node, names, value):
     return False
 
 
+def _find_node(nt, name, node_type):
+    if nt is None:
+        return None
+    node = nt.nodes.get(name)
+    if node is not None:
+        return node
+    for n in nt.nodes:
+        if n.type == node_type:
+            return n
+    return None
+
+
 def _new_material(name, overwrite=False):
     old = bpy.data.materials.get(name)
     if old is not None and not overwrite:
         nt = ensure_nodes(old)
-        return old, nt, nt.nodes.get("Principled BSDF"), True
+        return old, nt, _find_node(nt, "Principled BSDF", "BSDF_PRINCIPLED"), True
     if old is not None and overwrite:
         bpy.data.materials.remove(old, do_unlink=True)
     mat = bpy.data.materials.new(name)
     nt = ensure_nodes(mat)
-    bsdf = nt.nodes.get("Principled BSDF")
+    bsdf = _find_node(nt, "Principled BSDF", "BSDF_PRINCIPLED")
     if bsdf is None:
         bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-        out = nt.nodes.get("Material Output") or nt.nodes.new("ShaderNodeOutputMaterial")
+        out = _find_node(nt, "Material Output", "OUTPUT_MATERIAL") or nt.nodes.new("ShaderNodeOutputMaterial")
         nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
     return mat, nt, bsdf, False
 

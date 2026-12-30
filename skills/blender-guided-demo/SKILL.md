@@ -13,7 +13,7 @@ description: >-
   Blender.
 ---
 
-# Blender Guided Demo (Plugin & Engine v0.15.0)
+# Blender Guided Demo (Plugin & Engine v0.16.0)
 
 Create a self-contained, single-folder, Windows-portable Blender guided modeling
 demo — from quick 12-step props to Ultra-Detail 80–120+ step multi-chapter
@@ -23,8 +23,8 @@ required to run).
 
 ## Skill Assets
 
-- Core engine (`v0.15.0`): [blender_demo_core.py](./scripts/blender_demo_core.py)
-- PBR material library (`v0.5.0`): [blender_demo_materials.py](./scripts/blender_demo_materials.py)
+- Core engine (`v0.16.0`): [blender_demo_core.py](./scripts/blender_demo_core.py)
+- PBR material library (`v0.5.1`): [blender_demo_materials.py](./scripts/blender_demo_materials.py)
 - Portable launcher: [Jalankan Demo.bat](./scripts/Jalankan%20Demo.bat)
 - Headless QA & subtitle runner: [run_headless_check.py](./scripts/run_headless_check.py)
 - Headless universal 3D (`.blend`/`.glb`/`.gltf`/`.fbx`/`.obj`/`.stl`) → demo converter: [import_blend_to_demo.py](./scripts/import_blend_to_demo.py)
@@ -49,7 +49,7 @@ Before authoring a demo, inspect `%USERPROFILE%\.gemini\config\agy-blender-demo.
 | **`high`** | 50–75 | 60–85 | 5–6 | 3–4× | 4 stages | Staged | ~3–4 min |
 | **`ultra`** | 80–120+ | 80–140 | 6–8 | 4–6× | 5–6 stages | 4-step staged | ~4.5–7 min |
 
-At runtime inside Blender, `blender_demo_core.py` (`v0.15.0`) automatically reads
+At runtime inside Blender, `blender_demo_core.py` (`v0.16.0`) automatically reads
 `speed`, `language` (`id` / `en`), `features.show_hud`, and `features.show_screencast` from
 `agy-blender-demo.settings.json`, plus 3-tier UI calibration (`DEFAULT` ← global PC `~/.gemini/config/agy-blender-demo.ui_calibration.json` ← project-local `ui_calibration.json`), and supports `--export-srt` to output YouTube `.srt` subtitles & chapter timestamps!
 
@@ -64,7 +64,7 @@ At runtime inside Blender, `blender_demo_core.py` (`v0.15.0`) automatically read
    - Real-world scale: `1 unit = 1m`, grounded cleanly at `z = 0.0`.
    - Use **single-source-of-truth constants and frame/surface helper functions** so every joint, brace, foot, bolt, and detail aligns with zero gaps or clipping.
    - Match object granularity to `detail_preset`: decompose assemblies into individual logical Blender objects (`80–140` objects for `ultra`, `15–35` for `low`).
-   - Use `blender_demo_materials` (`v0.5.0`) presets (`make_wood`, `make_metal` including `brushed_aluminum` & `brushed_steel`, `make_carbon_fiber`, `make_car_paint` with clearcoat + `orange_peel` + `metallic_flakes`, `make_glass` with `mode="thin"` BLENDED for clean EEVEE windows/lenses vs `mode="solid"` raytrace, `make_emission`, `make_rubber`, `make_plastic` with optional `grain`, `make_fabric`, `make_leather`, `make_concrete`, `make_ceramic`) — all Object-space mapped with `tex_scale` support.
+   - Use `blender_demo_materials` (`v0.5.1`) presets (`make_wood`, `make_metal` including `brushed_aluminum` & `brushed_steel`, `make_carbon_fiber`, `make_car_paint` with clearcoat + `orange_peel` + `metallic_flakes`, `make_glass` with `mode="thin"` BLENDED for clean EEVEE windows/lenses vs `mode="solid"` raytrace, `make_emission`, `make_rubber`, `make_plastic` with optional `grain`, `make_fabric`, `make_leather`, `make_concrete`, `make_ceramic`) — all Object-space mapped with `tex_scale` support.
    - For repeated parts (bolts, rivets, spokes, legs, casters, wheels), use `core.instance_object(...)` to keep memory low and viewport FPS silky smooth.
    - Assign materials via `core.assign_material([...], mat)` (supports nested lists & instanced meshes idempotently).
    - Keep objects organized in collections (`Model_Utama`, `Studio`) with clear names matching `settings.language` (`id` or `en`).

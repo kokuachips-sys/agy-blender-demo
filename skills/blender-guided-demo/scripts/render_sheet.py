@@ -80,7 +80,7 @@ def main():
                 obj.visible_camera = False
             except Exception:
                 pass
-        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")):
+        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")) or bool(obj.get("_demo_mod_support")):
             obj.hide_render = True
             obj.hide_viewport = True
 
@@ -93,10 +93,33 @@ def main():
         and not o.name.startswith("Lantai_Studio")
     ]
 
-    if sc.camera is None:
+    has_active_light = any(o.type == "LIGHT" and not o.hide_render and not o.hide_viewport for o in sc.objects)
+    if sc.camera is None or not has_active_light:
         studio_col = core.ensure_collection("Studio")
         floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio")
-        core.setup_auto_studio(targets, studio_col, mat_floor=floor_mat, front_axis=front_axis)
+        if sc.camera is None:
+            core.setup_auto_studio(targets, studio_col, mat_floor=floor_mat, front_axis=front_axis)
+        else:
+            for stg in ("floor", "key", "fill", "rim"):
+                core.setup_studio_stage(targets, studio_col, stage=stg, mat_floor=floor_mat if stg == "floor" else None, front_axis=front_axis)
+
+    # Pastikan clip kamera & cyclorama Lantai_Studio selaras dengan ukuran model
+    b = core.compute_bounds(targets, include_hidden=False)
+    r = max(0.02, float(b["radius"]))
+    if sc.camera is not None and sc.camera.data is not None:
+        sc.camera.data.clip_start = max(0.0005, min(0.05, r * 0.002))
+        sc.camera.data.clip_end = max(1000.0, r * 140.0)
+    floor_obj = bpy.data.objects.get("Lantai_Studio")
+    if floor_obj is not None and floor_obj.type == "MESH":
+        bpy.context.view_layer.update()
+        cur_w = max(0.01, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
+        want_w = max(48.0, r * 60.0)
+        if cur_w < want_w:
+            mult = want_w / cur_w
+            floor_obj.scale.x *= mult
+            floor_obj.scale.y *= mult
+        floor_obj.location.x = b["center"].x
+        floor_obj.location.y = b["center"].y
 
     parent = os.path.dirname(out_png)
     if parent:

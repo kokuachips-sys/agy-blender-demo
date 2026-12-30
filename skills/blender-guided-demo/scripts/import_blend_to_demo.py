@@ -410,6 +410,83 @@ def _preserve_armatures_and_bake_parents(kept_objs):
     }
 
 
+def _collect_visible_view_layer_objects():
+    """Kumpulkan objek yang berada di koleksi aktif & tampak pada ViewLayer (abaikan koleksi exclude/hide/studio)."""
+    visible = set()
+    excluded_by_name = set()
+
+    def _walk(lc, ancestor_blocked=False):
+        col = lc.collection
+        is_root = (col == bpy.context.scene.collection)
+        blocked_name = (not is_root) and _is_excluded_collection(col.name)
+        if blocked_name:
+            for o in col.all_objects:
+                excluded_by_name.add(o.name)
+        blocked = ancestor_blocked or blocked_name or (not is_root and (lc.exclude or lc.hide_viewport or col.hide_viewport or col.hide_render))
+        if not blocked:
+            for o in col.objects:
+                visible.add(o.name)
+        for child in lc.children:
+            _walk(child, blocked)
+
+    _walk(bpy.context.view_layer.layer_collection, False)
+    visible -= excluded_by_name
+    return visible, excluded_by_name
+
+
+def _collect_modifier_support_objects(kept_objs, arm_names):
+    """Kumpulkan objek target modifier aktif (Boolean/Mirror/Array/Curve/Lattice/GN) agar bentuk geometri tetap 100% utuh."""
+    kept_names = {o.name for o in kept_objs}
+    visited = set(kept_names) | set(arm_names)
+    support = {}
+    queue = list(kept_objs)
+
+    def _add_ref(ref):
+        if isinstance(ref, bpy.types.Object) and ref.name not in visited:
+            visited.add(ref.name)
+            support[ref.name] = ref
+            queue.append(ref)
+
+    while queue:
+        cur = queue.pop(0)
+        for mod in getattr(cur, "modifiers", []):
+            if not getattr(mod, "show_viewport", True) and not getattr(mod, "show_render", True):
+                continue
+            if mod.type == "ARMATURE":
+                continue
+            for prop in mod.bl_rna.properties:
+                if prop.type != "POINTER":
+                    continue
+                ft = getattr(prop, "fixed_type", None)
+                if ft is None:
+                    continue
+                if ft.identifier == "Object":
+                    try:
+                        _add_ref(getattr(mod, prop.identifier, None))
+                    except Exception:
+                        pass
+                elif ft.identifier == "Collection":
+                    try:
+                        col_ref = getattr(mod, prop.identifier, None)
+                    except Exception:
+                        col_ref = None
+                    if isinstance(col_ref, bpy.types.Collection):
+                        for o_ref in col_ref.all_objects:
+                            _add_ref(o_ref)
+            if mod.type == "NODES" and hasattr(mod, "keys"):
+                for k in mod.keys():
+                    try:
+                        val = mod[k]
+                    except Exception:
+                        continue
+                    if isinstance(val, bpy.types.Object):
+                        _add_ref(val)
+                    elif isinstance(val, bpy.types.Collection):
+                        for o_ref in val.all_objects:
+                            _add_ref(o_ref)
+    return list(support.values())
+
+
 def _try_auto_split_single_meshes(kept_objs, armature_names):
     """Case 3: Jika model cuma 1-3 objek utuh (joined mesh), pecah otomatis per loose part / material."""
     if len(kept_objs) > 3:
@@ -438,6 +515,10 @@ def _try_auto_split_single_meshes(kept_objs, armature_names):
         if sep_type is None:
             updated.append(o)
             continue
+
+        # Jika mesh dipakai ulang (multi-user instance), gandakan datablock dulu agar tidak merusak instance lain!
+        if o.data.users > 1:
+            o.data = o.data.copy()
 
         before = set(bpy.context.scene.objects.keys())
         base_name = o.name
@@ -545,15 +626,15 @@ def _inspect_and_prepare_source_blend(cfg):
     # Case 1: Localize library & pack semua tekstur eksternal agar tidak pink magenta!
     packed_textures, missing_textures = _pack_and_localize_assets()
 
-    # Kumpulkan koleksi yang dikecualikan (studio/kamera/collision/helper)
-    excluded_col_objs = set()
-    for c in bpy.data.collections:
-        if _is_excluded_collection(c.name) or c.hide_render:
-            for o in c.all_objects:
-                excluded_col_objs.add(o.name)
+    # Kumpulkan objek pada koleksi ViewLayer aktif (abaikan koleksi exclude/hide_viewport/hide_render/studio)
+    visible_col_objs, _ = _collect_visible_view_layer_objects()
+    excluded_col_objs = {o.name for o in bpy.context.scene.objects if o.name not in visible_col_objs}
 
     # Case 6: Realisasikan Collection Instances yang tampak
     realized_instances = _realize_collection_instances(excluded_col_objs)
+    if realized_instances > 0:
+        visible_col_objs, _ = _collect_visible_view_layer_objects()
+        excluded_col_objs = {o.name for o in bpy.context.scene.objects if o.name not in visible_col_objs}
 
     # Kumpulkan objek kandidat 3D tampak
     kept_objs = []
@@ -576,9 +657,9 @@ def _inspect_and_prepare_source_blend(cfg):
         kept_objs.append(obj)
 
     if not kept_objs:
-        raise SystemExit("[IMPORT_BLEND] FAILED — tidak ditemukan objek 3D tampak (MESH/CURVE) di file .blend ini.")
+        raise SystemExit("[IMPORT_BLEND] FAILED — tidak ditemukan objek 3D tampak (MESH/CURVE/SURFACE/FONT) di file ini.")
 
-    # Case 2 & 7: Preservasi Armature, bake parent Empty (GLB/FBX), & netralkan action/constraint/lock
+    # Case 2 & 7: Preservasi Armature, bake parent Empty/Mesh, & netralkan action/constraint/lock
     support_armatures, prep_stats = _preserve_armatures_and_bake_parents(kept_objs)
     arm_names = {a.name for a in support_armatures}
 
@@ -587,28 +668,31 @@ def _inspect_and_prepare_source_blend(cfg):
     if cfg["auto_split"]:
         kept_objs, split_mode = _try_auto_split_single_meshes(kept_objs, arm_names)
 
-    # Ukur bounding box, poligon terevaluasi (mendukung Geometry Nodes!), & metadata setiap objek
+    # Ukur bounding box, poligon terevaluasi (MESH/CURVE/SURFACE/FONT & Geometry Nodes!), & metadata setiap objek
     depsgraph = bpy.context.evaluated_depsgraph_get()
     raw_records = []
+    valid_kept_objs = []
     for obj in kept_objs:
         if obj.name not in bpy.data.objects:
             continue
         has_gn = any(m.type == "NODES" for m in getattr(obj, "modifiers", []))
         is_rigged = (obj.parent is not None and obj.parent.name in arm_names) or any(m.type == "ARMATURE" for m in getattr(obj, "modifiers", []))
 
-        if obj.type == "MESH":
-            ev = obj.evaluated_get(depsgraph)
-            me = None
-            try:
-                me = ev.to_mesh()
-                nv, np_ = len(me.vertices), len(me.polygons)
-            finally:
-                if me is not None:
-                    ev.to_mesh_clear()
-            if nv == 0 or np_ == 0:
-                continue
-        else:
-            nv, np_ = 16, 16
+        ev = obj.evaluated_get(depsgraph)
+        me = None
+        try:
+            me = ev.to_mesh()
+            nv = len(me.vertices) if me is not None else 0
+            np_ = len(me.polygons) if me is not None else 0
+        except Exception:
+            nv, np_ = 0, 0
+        finally:
+            if me is not None:
+                ev.to_mesh_clear()
+        if nv == 0 or np_ == 0:
+            skipped_reasons.append(f"empty_geom:{obj.name}")
+            continue
+        valid_kept_objs.append(obj)
 
         mn, mx, cen, sz = _object_world_bbox(obj)
         col_name = "Model"
@@ -720,7 +804,23 @@ def _inspect_and_prepare_source_blend(cfg):
     shift_z = -all_min_z if cfg["auto_ground"] else 0.0
 
     rec_names = {r["name"] for r in records}
-    keep_all_names = rec_names | arm_names | {l.name for l in interior_lights}
+    kept_final_objs = [o for o in valid_kept_objs if o.name in rec_names]
+    # Pertahankan seluruh target modifier aktif (Boolean cutter, Mirror/Array Empty, Curve guide, Lattice, GN)
+    support_mod_objs = _collect_modifier_support_objects(kept_final_objs, arm_names)
+    mod_support_names = {s.name for s in support_mod_objs}
+    keep_all_names = rec_names | arm_names | mod_support_names | {l.name for l in interior_lights}
+
+    # Bake parent eksternal pada objek support modifier & pastikan tersembunyi rapi
+    for sup in sorted(support_mod_objs, key=_ancestor_depth):
+        mw_s = sup.matrix_world.copy()
+        if sup.animation_data is not None:
+            sup.animation_data_clear()
+        if sup.parent is not None and sup.parent.name not in keep_all_names:
+            sup.parent = None
+            sup.matrix_world = mw_s
+        sup["_demo_mod_support"] = True
+        sup.hide_viewport = True
+        sup.hide_render = True
 
     if abs(shift_x) > 1e-6 or abs(shift_y) > 1e-6 or abs(shift_z) > 1e-6:
         shift_vec = Vector((shift_x, shift_y, shift_z))
@@ -779,7 +879,7 @@ def _inspect_and_prepare_source_blend(cfg):
     print(
         f"[IMPORT_BLEND] Kept {len(records)} objects (filtered={len(skipped_reasons)}, "
         f"packed_tex={packed_textures}, missing_tex={len(missing_textures)}, "
-        f"instances={realized_instances}, armatures={len(support_armatures)}, "
+        f"instances={realized_instances}, armatures={len(support_armatures)}, mod_support={len(support_mod_objs)}, "
         f"split={split_mode or 'none'}, front={front_axis}[{front_source}], interior={interior_mode})",
         flush=True,
     )
@@ -940,7 +1040,7 @@ def _inspect_and_prepare_source_blend(cfg):
 
     if has_rich_emissive and bpy.context.scene.world:
         nt = core.ensure_nodes(bpy.context.scene.world)
-        bg = nt.nodes.get("Background")
+        bg = core.find_node_by_type(nt, "Background", "BACKGROUND")
         if bg:
             bg.inputs["Color"].default_value = (0.09, 0.10, 0.13, 1.0)
             bg.inputs["Strength"].default_value = 0.60
@@ -979,6 +1079,7 @@ def _inspect_and_prepare_source_blend(cfg):
         },
         "object_names": [r["name"] for r in records],
         "support_armatures": [a.name for a in support_armatures],
+        "support_modifiers": [s.name for s in support_mod_objs],
         "interior_lights": [l.name for l in interior_lights],
         "cutaway_objects": cutaway_names,
         "hero_mesh": hero_mesh,
@@ -1052,8 +1153,9 @@ class ImportedBlendDemoDirector(core.DemoDirector):
         src_blend = os.path.join(SCRIPT_DIR, "source_model.blend")
         wanted_models = set(PLAN["object_names"])
         wanted_arms = set(PLAN.get("support_armatures", []))
+        wanted_mods = set(PLAN.get("support_modifiers", []))
         wanted_lights = set(PLAN.get("interior_lights", []))
-        wanted_all = wanted_models | wanted_arms | wanted_lights
+        wanted_all = wanted_models | wanted_arms | wanted_mods | wanted_lights
 
         with bpy.data.libraries.load(src_blend, link=False) as (data_from, data_to):
             data_to.objects = [nm for nm in data_from.objects if nm in wanted_all]
@@ -1073,6 +1175,11 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                 obj.hide_viewport = True
                 obj.hide_render = True
                 self.armatures.append(obj)
+            elif obj.name in wanted_mods:
+                core.link_to_col(obj, self.studio_col)
+                obj["_demo_mod_support"] = True
+                obj.hide_viewport = True
+                obj.hide_render = True
             elif obj.name in wanted_lights:
                 core.link_to_col(obj, self.studio_col)
                 obj.hide_viewport = True
@@ -1305,7 +1412,7 @@ class ImportedBlendDemoDirector(core.DemoDirector):
         def _post_studio_tune():
             if PLAN.get("has_rich_emissive") and bpy.context.scene.world:
                 nt = core.ensure_nodes(bpy.context.scene.world)
-                bg = nt.nodes.get("Background")
+                bg = core.find_node_by_type(nt, "Background", "BACKGROUND")
                 if bg:
                     bg.inputs["Color"].default_value = (0.09, 0.10, 0.13, 1.0)
                     bg.inputs["Strength"].default_value = 0.60

@@ -775,11 +775,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.15.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.16.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.15.0 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.16.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -815,7 +815,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.15.0 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.16.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -991,6 +991,7 @@
             <select class="text-input" id="hqPresetSel" style="padding:4px 8px;font-size:11.5px;width:auto;">
               <option value="1280x720|24">720p Cepat (24s)</option>
               <option value="1920x1080|48" selected>1080p Standar (48s)</option>
+              <option value="1080x1920|48">9:16 Portrait (48s)</option>
               <option value="3840x2160|96">4K Hero (96s)</option>
             </select>
           </label>
@@ -1194,7 +1195,22 @@
     confirmUpdate: false,
     calibration: null,
     previewCache: new Map(),
+    lastAutoImpTitle: '',
+    lastAutoImpSlug: '',
   };
+
+  function clearSlugCaches(slug) {
+    if (!slug) return;
+    state.checkResults.delete(slug);
+    state.exportResults.delete(slug);
+    state.srtResults.delete(slug);
+    state.hqResults.delete(slug);
+    state.turntableResults.delete(slug);
+    state.zipResults.delete(slug);
+    for (const k of [...state.previewCache.keys()]) {
+      if (k.startsWith(slug + '::')) state.previewCache.delete(k);
+    }
+  }
 
   // Pulihkan tema tersimpan pada browser standalone (aman di sandbox webview sidecar)
   try {
@@ -1247,7 +1263,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.15.0');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.16.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1521,7 +1537,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.15.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.16.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -1938,9 +1954,7 @@
         state.confirmDeleteSlug = null;
         try {
           const res = await api('/api/projects/delete', 'POST', { project: slug, confirm: true });
-          for (const k of [...state.previewCache.keys()]) {
-            if (k.startsWith(slug + '::')) state.previewCache.delete(k);
-          }
+          clearSlugCaches(slug);
           state.overview.projects = res.projects;
           renderTopbar();
           renderProjects();
@@ -2176,7 +2190,8 @@
     container.innerHTML = chaps.map((ch, idx) => {
       const objCnt = (ch.groups || []).reduce((a, g) => a + g.length, 0);
       return `
-        <div class="plan-chap-row" draggable="true" data-cidx="${idx}" style="display:flex;align-items:center;gap:6px;padding:7px 9px;border-radius:var(--r-sm);background:var(--bd-bg);border:1px solid var(--bd-card-border);cursor:grab;">
+        <div class="plan-chap-row" draggable="false" data-cidx="${idx}" style="display:flex;align-items:center;gap:6px;padding:7px 9px;border-radius:var(--r-sm);background:var(--bd-bg);border:1px solid var(--bd-card-border);">
+          <span class="plan-drag-handle" title="Seret untuk ubah urutan bab" style="cursor:grab;user-select:none;padding:2px 4px;color:var(--bd-fg-muted);font-size:14px;line-height:1;">⋮⋮</span>
           <span style="font-family:var(--bd-mono);font-size:11px;color:var(--bd-fg-muted);min-width:22px;">#${idx + 1}</span>
           <input type="text" class="text-input" data-ctitle="${idx}" value="${escapeHtml(ch.title || '')}" style="flex:1;padding:4px 8px;font-size:12px;" />
           <span class="pill">${(ch.groups || []).length} langkah · ${objCnt} obj</span>
@@ -2204,8 +2219,21 @@
       });
     });
     container.querySelectorAll('.plan-chap-row').forEach((row) => {
-      row.addEventListener('dragstart', () => { dragFrom = Number(row.dataset.cidx); row.style.opacity = '0.5'; });
-      row.addEventListener('dragend', () => { row.style.opacity = '1'; dragFrom = -1; });
+      const handle = row.querySelector('.plan-drag-handle');
+      if (handle) {
+        handle.addEventListener('pointerdown', () => { row.draggable = true; });
+        handle.addEventListener('pointerup', () => { row.draggable = false; });
+      }
+      row.addEventListener('dragstart', (e) => {
+        dragFrom = Number(row.dataset.cidx);
+        if (e.dataTransfer) e.dataTransfer.setData('text/plain', String(dragFrom));
+        row.style.opacity = '0.5';
+      });
+      row.addEventListener('dragend', () => {
+        row.style.opacity = '1';
+        row.draggable = false;
+        dragFrom = -1;
+      });
       row.addEventListener('dragover', (e) => { e.preventDefault(); });
       row.addEventListener('drop', (e) => {
         e.preventDefault();
@@ -2280,7 +2308,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.15.0'}.json`;
+      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.16.0'}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2376,6 +2404,10 @@
       showToast(res.message || 'Update selesai!');
       if (res.updated) {
         setTimeout(() => location.reload(), 2200);
+      } else {
+        btn.disabled = false;
+        btn.textContent = 'Update Sekarang';
+        checkUpdates();
       }
     } catch (err) {
       showToast(err.message, 'err');
@@ -2498,11 +2530,17 @@
       const res = await api('/api/pick-blend', 'POST', {});
       if (!res.canceled && res.path) {
         document.getElementById('impBlendPath').value = res.path;
-        if (!document.getElementById('impTitle').value.trim()) {
-          document.getElementById('impTitle').value = res.suggested_title || '';
+        const titleEl = document.getElementById('impTitle');
+        const slugEl = document.getElementById('impSlug');
+        const curTitle = titleEl.value.trim();
+        const curSlug = slugEl.value.trim();
+        if (!curTitle || curTitle === state.lastAutoImpTitle) {
+          titleEl.value = res.suggested_title || '';
+          state.lastAutoImpTitle = titleEl.value.trim();
         }
-        if (!document.getElementById('impSlug').value.trim()) {
-          document.getElementById('impSlug').value = res.suggested_slug || '';
+        if (!curSlug || curSlug === state.lastAutoImpSlug) {
+          slugEl.value = res.suggested_slug || '';
+          state.lastAutoImpSlug = slugEl.value.trim();
         }
       }
     } catch (err) {
@@ -2543,10 +2581,10 @@
         interior: document.getElementById('impInterior').checked,
         overwrite: document.getElementById('impOverwrite').checked,
       });
-      // Bersihkan cache pratinjau lama agar thumbnail hasil re-import overwrite langsung terbarui!
-      for (const k of [...state.previewCache.keys()]) {
-        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
-      }
+      // Bersihkan seluruh cache pratinjau & status banner lama agar hasil re-import overwrite selalu segar!
+      clearSlugCaches(res.slug);
+      state.lastAutoImpTitle = document.getElementById('impTitle').value.trim();
+      state.lastAutoImpSlug = document.getElementById('impSlug').value.trim();
       state.overview.projects = res.projects;
       renderTopbar();
       renderProjects();
@@ -2579,9 +2617,7 @@
     try {
       if (state.dirty) await saveDraft(false);
       const res = await api('/api/projects/create-sample', 'POST', { overwrite: true });
-      for (const k of [...state.previewCache.keys()]) {
-        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
-      }
+      clearSlugCaches(res.slug);
       state.overview.projects = res.projects;
       renderTopbar();
       renderProjects();

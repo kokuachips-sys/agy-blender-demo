@@ -170,7 +170,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.15.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.16.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -359,10 +359,16 @@ function detectBlender(customExe = '', forceRefresh = false) {
 // ---------------------------------------------------------------------------
 // Local Demo Project Scanner & Safe Path Guards
 // ---------------------------------------------------------------------------
+const WINDOWS_RESERVED_SLUG_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+function isReservedWindowsSlug(slug) {
+  return WINDOWS_RESERVED_SLUG_RE.test(String(slug || '').trim());
+}
+
 function resolveSafeProjectDir(outputDir, slug) {
   if (typeof slug !== 'string') return null;
   const clean = slug.trim();
-  if (!clean || clean === '.' || clean === '..' || /[\\/:*?"<>|]/.test(clean)) return null;
+  if (!clean || clean === '.' || clean === '..' || /[\\/:*?"<>|]/.test(clean) || isReservedWindowsSlug(clean)) return null;
   const base = path.resolve(outputDir);
   const full = path.resolve(base, clean);
   if (full === base || !full.toLowerCase().startsWith((base + path.sep).toLowerCase())) {
@@ -615,7 +621,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.15.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.16.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -675,7 +681,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.15.0',
+      version: PLUGIN_META.version || '0.16.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1060,7 +1066,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.15.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.16.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1240,7 +1246,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.15.0'),
+      plugin_version: String(PLUGIN_META.version || '0.16.0'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1275,7 +1281,7 @@ async function handleExportSrt(data) {
   if (settings.gpu_backend === 'opengl') {
     args.push('--gpu-backend', 'opengl');
   }
-  args.push('--python', checkScript, '--', pDir, '--export-srt', `--lang=${settings.language || 'id'}`);
+  args.push('--python', checkScript, '--', pDir, '--export-srt', '--no-save', `--lang=${settings.language || 'id'}`);
 
   activeSrtExports.add(slug);
   const startedAt = Date.now();
@@ -1676,8 +1682,8 @@ async function handleCreateSampleDemo(data) {
     return { status: 400, body: { ok: false, error: 'Nama folder contoh (slug) tidak valid.' } };
   }
   const slug = rawSlug.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
-  if (!slug || slug === '.' || slug === '..') {
-    return { status: 400, body: { ok: false, error: 'Nama folder contoh (slug) tidak valid.' } };
+  if (!slug || slug === '.' || slug === '..' || isReservedWindowsSlug(slug)) {
+    return { status: 400, body: { ok: false, error: 'Nama folder contoh (slug) tidak valid atau memakai nama khusus Windows.' } };
   }
 
   const settings = loadSettings();
@@ -1723,8 +1729,8 @@ async function handleCreateSampleDemo(data) {
     }
     copyFileSync(path.join(tplDir, 'model_geometry_template.py'), path.join(targetDir, 'model_geometry.py'));
     const demoSrc = readFileSync(path.join(tplDir, 'model_demo_template.py'), 'utf8')
-      .replace('title="Demo Model 3D"', 'title="Meja Minimalis (Demo Contoh)"')
-      .replace('blend_filename="model_hasil.blend"', `blend_filename="${slug}_hasil.blend"`);
+      .replace('title="Demo Model 3D"', () => 'title="Meja Minimalis (Demo Contoh)"')
+      .replace('blend_filename="model_hasil.blend"', () => `blend_filename="${slug}_hasil.blend"`);
     writeFileSync(path.join(targetDir, 'model_demo.py'), demoSrc, 'utf8');
 
     const baseFlags = ['--background', '--factory-startup'];
@@ -1747,7 +1753,7 @@ async function handleCreateSampleDemo(data) {
     const qaRes = await new Promise((resolve) => {
       execFile(
         blender.exe,
-        [...baseFlags, '--python', checkScript, '--', targetDir, '--export-srt', `--lang=${settings.language || 'id'}`],
+        [...baseFlags, '--python', checkScript, '--', targetDir, '--export-srt', '--save-blend', `--lang=${settings.language || 'id'}`],
         { cwd: targetDir, timeout: 150000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
         (error, stdout, stderr) => {
           resolve({
@@ -1806,7 +1812,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.15.0'),
+        plugin_version: String(PLUGIN_META.version || '0.16.0'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -1911,7 +1917,10 @@ function handlePutProjectPlan(data) {
     plan.interior_mode = data.interior_mode;
   }
 
-  if (Array.isArray(data?.chapters) && data.chapters.length > 0) {
+  if (Array.isArray(data?.chapters)) {
+    if (data.chapters.length === 0) {
+      return { status: 400, body: { ok: false, error: 'Daftar bab tidak boleh kosong.' } };
+    }
     const validObjSet = new Set(Array.isArray(plan.object_names) ? plan.object_names : []);
     const cleanChapters = [];
     const seenObjs = new Set();
@@ -1965,13 +1974,13 @@ function handlePutProjectPlan(data) {
     try { unlinkSync(tmpPlan); } catch {}
   }
 
-  // Sinkronkan juga literal demo_title & total_steps di model_demo.py agar scanProjects() & timeline cocok 100%!
+  // Sinkronkan juga literal demo_title & total_steps di model_demo.py (pakai fungsi replacer agar karakter '$' aman!)
   const demoPy = path.join(pDir, 'model_demo.py');
   if (existsSync(demoPy)) {
     try {
       let src = readFileSync(demoPy, 'utf8');
-      src = src.replace(/^demo_title\s*=\s*.*$/m, `demo_title = ${JSON.stringify(plan.title)}`);
-      src = src.replace(/^total_steps\s*=\s*\d+$/m, `total_steps = ${plan.total_steps}`);
+      src = src.replace(/^demo_title\s*=\s*.*$/m, () => `demo_title = ${JSON.stringify(plan.title)}`);
+      src = src.replace(/^total_steps\s*=\s*\d+$/m, () => `total_steps = ${plan.total_steps}`);
       writeFileSync(demoPy, src, 'utf8');
     } catch {}
   }
@@ -2298,8 +2307,8 @@ async function handleImportBlend(data) {
     ? data.slug.trim()
     : path.basename(resolvedBlend, path.extname(resolvedBlend));
   const slug = rawSlug.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
-  if (!slug || slug === '.' || slug === '..') {
-    return { status: 400, body: { ok: false, error: 'Nama folder proyek (slug) tidak valid.' } };
+  if (!slug || slug === '.' || slug === '..' || isReservedWindowsSlug(slug)) {
+    return { status: 400, body: { ok: false, error: 'Nama folder proyek (slug) tidak valid atau memakai nama khusus Windows.' } };
   }
 
   const settings = loadSettings();
@@ -2379,7 +2388,7 @@ async function handleImportBlend(data) {
     const step2 = await new Promise((resolve) => {
       execFile(
         blender.exe,
-        [...baseFlags, '--python', checkScript, '--', targetDir, '--export-srt'],
+        [...baseFlags, '--python', checkScript, '--', targetDir, '--export-srt', '--save-blend'],
         { cwd: targetDir, timeout: 180000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
         (error, stdout, stderr) => {
           resolve({
@@ -2621,6 +2630,10 @@ function startStandaloneHttp() {
       if (originHdr && originHdr !== `http://${host}:${port}` && originHdr !== `http://localhost:${port}`) {
         return sendJson({ status: 403, body: { ok: false, error: 'Cross-origin request ditolak oleh proteksi CSRF lokal.' } });
       }
+      const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+      if (secFetchSite === 'cross-site') {
+        return sendJson({ status: 403, body: { ok: false, error: 'Permintaan cross-site ditolak oleh proteksi CSRF lokal.' } });
+      }
     }
 
     try {
@@ -2635,7 +2648,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.15.0',
+            version: PLUGIN_META.version || '0.16.0',
             port,
           },
         });
@@ -2691,7 +2704,7 @@ function startStandaloneHttp() {
       if (method === 'POST' && pathname === '/api/project-video') {
         return sendJson(handleProjectVideoJson(await readRequestJson(req)));
       }
-      if (method === 'GET' && pathname === '/api/video') {
+      if ((method === 'GET' || method === 'HEAD') && pathname === '/api/video') {
         const settings = loadSettings();
         const outDir = resolveOutputDir(settings);
         const slug = String(u.searchParams.get('project') || '').trim();
@@ -2701,6 +2714,16 @@ function startStandaloneHttp() {
         if (!existsSync(mp4Path)) return sendJson({ status: 404, body: { ok: false, error: 'Video MP4 tidak ditemukan.' } });
         const st = statSync(mp4Path);
         const total = st.size;
+        if (method === 'HEAD') {
+          res.writeHead(200, {
+            'Accept-Ranges': 'bytes',
+            'Content-Length': total,
+            'Content-Type': 'video/mp4',
+            'Cache-Control': 'no-cache',
+          });
+          res.end();
+          return;
+        }
         const range = req.headers.range;
         if (range) {
           const parsed = parseByteRange(range, total);
@@ -2851,7 +2874,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.15.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.16.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

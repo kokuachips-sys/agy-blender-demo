@@ -6,6 +6,7 @@ Pemakaian:
   blender --background --factory-startup --python render_hq.py -- <input.blend> <output.png> [--samples=48] [--res=1920x1080] [--device=auto]
 """
 import json
+import math
 import os
 import re
 import sys
@@ -146,14 +147,14 @@ def _infer_front_axis(blend_path):
     return "-Y"
 
 
-def _ensure_camera_clip_and_floor(cam):
-    """Pastikan clip_start/clip_end kamera & skala Lantai_Studio sesuai ukuran model (cyclorama mulus tanpa horizon)."""
+def _ensure_camera_clip_and_floor(cam, res_x, res_y):
+    """Pastikan clip kamera, framing 9:16 portrait (anti-terpotong), & cyclorama Lantai_Studio selaras ukuran model."""
     model_col = bpy.data.collections.get("Model_Utama")
     pool = list(model_col.all_objects) if model_col is not None else list(bpy.context.scene.objects)
     pts = []
     for o in pool:
         if o.type in ("MESH", "CURVE", "SURFACE", "FONT") and not o.hide_render and not o.hide_viewport and o.bound_box:
-            if o.name.startswith("Lantai_Studio"):
+            if o.name.startswith("Lantai_Studio") or o.name.startswith("Cutter_") or bool(o.get("_demo_mod_support")):
                 continue
             mw = o.matrix_world
             for c in o.bound_box:
@@ -162,18 +163,39 @@ def _ensure_camera_clip_and_floor(cam):
         return
     mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
     mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
-    r = max(0.01, (mx - mn).length * 0.5)
+    center = (mn + mx) * 0.5
+    size = mx - mn
+    r = max(0.01, size.length * 0.5)
     cam.data.clip_start = max(0.0005, min(0.05, r * 0.002))
-    cam.data.clip_end = max(1000.0, r * 140.0)
+    cam.data.clip_end = max(1500.0, r * 320.0)
+
+    # Kompensasi FOV horizontal pada resolusi portrait (mis. 9:16 Shorts/Reels) agar kiri-kanan model tidak terpotong
+    if res_y > res_x:
+        lens_mm = float(getattr(cam.data, "lens", 50.0) or 50.0)
+        sensor_w = float(getattr(cam.data, "sensor_width", 36.0) or 36.0)
+        tan_v = (sensor_w * 0.5) / max(1.0, lens_mm)
+        tan_h = tan_v * (float(res_x) / max(1.0, float(res_y)))
+        hx, hy, hz = size.x * 0.5, size.y * 0.5, size.z * 0.5
+        r_xy = math.hypot(hx, hy)
+        need_dist = max(0.30, (r_xy * 1.24) / max(1e-4, tan_h), (hz * 1.28) / max(1e-4, tan_v))
+        vec = cam.location - center
+        if vec.length < 1e-4:
+            vec = Vector((0.62, -0.70, 0.36))
+        if vec.length < need_dist:
+            cam.location = center + vec.normalized() * need_dist
+            cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
 
     floor_obj = bpy.data.objects.get("Lantai_Studio")
     if floor_obj is not None and floor_obj.type == "MESH":
-        cur_w = max(1.0, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
-        want_w = max(36.0, r * 42.0)
+        bpy.context.view_layer.update()
+        cur_w = max(0.01, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
+        want_w = max(240.0, r * 220.0)
         if cur_w < want_w:
             mult = want_w / cur_w
             floor_obj.scale.x *= mult
             floor_obj.scale.y *= mult
+        floor_obj.location.x = center.x
+        floor_obj.location.y = center.y
 
 
 def main():
@@ -191,28 +213,39 @@ def main():
                 obj.visible_camera = False
             except Exception:
                 pass
-        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")):
+        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")) or bool(obj.get("_demo_mod_support")):
             obj.hide_render = True
             obj.hide_viewport = True
+
+    model_col = bpy.data.collections.get("Model_Utama")
+    targets = model_col if model_col is not None else [
+        o for o in sc.objects
+        if o.type in ("MESH", "CURVE", "SURFACE", "FONT")
+        and not o.hide_render
+        and not o.hide_viewport
+        and not o.name.startswith("Lantai_Studio")
+    ]
+    front_axis = _infer_front_axis(blend_path)
+    has_active_light = any(o.type == "LIGHT" and not o.hide_render and not o.hide_viewport for o in sc.objects)
 
     if sc.camera is None:
         cam = bpy.data.objects.get("Kamera_Utama") or next((o for o in bpy.data.objects if o.type == "CAMERA"), None)
         if cam is None:
-            model_col = bpy.data.collections.get("Model_Utama")
-            targets = model_col if model_col is not None else [
-                o for o in sc.objects
-                if o.type in ("MESH", "CURVE", "SURFACE", "FONT")
-                and not o.hide_render
-                and not o.hide_viewport
-                and not o.name.startswith("Lantai_Studio")
-            ]
             studio_col = core.ensure_collection("Studio")
             floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio")
-            _, cam, _ = core.setup_auto_studio(targets, studio_col, mat_floor=floor_mat, front_axis=_infer_front_axis(blend_path))
+            _, cam, _ = core.setup_auto_studio(targets, studio_col, mat_floor=floor_mat, front_axis=front_axis)
+            has_active_light = True
         if cam is None:
             raise SystemExit("[HQ_RENDER] FAILED — tidak ditemukan kamera maupun objek untuk setup studio otomatis.")
         sc.camera = cam
-    _ensure_camera_clip_and_floor(sc.camera)
+
+    if not has_active_light:
+        studio_col = core.ensure_collection("Studio")
+        floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio")
+        for stg in ("floor", "key", "fill", "rim"):
+            core.setup_studio_stage(targets, studio_col, stage=stg, mat_floor=floor_mat if stg == "floor" else None, front_axis=front_axis)
+
+    _ensure_camera_clip_and_floor(sc.camera, res_x, res_y)
 
     engine_used, dev_label = _configure_cycles(sc, samples, device_pref)
     sc.render.resolution_x = res_x

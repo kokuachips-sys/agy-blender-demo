@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.15.0 — Hardening Penuh: Audit FONT/SURFACE, Cyclorama Seamless, Parent-Child Bake & Anti-Contention:
+Versi: 0.16.0 — Hardening v2: Safe Non-HUD Screencast, inverted_safe(), Localized Nodes, Euler Order, & --no-save:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.15.0"
+CORE_VERSION = "0.16.0"
 
 _I18N = {
     "id": {
@@ -177,6 +177,7 @@ def parse_cli_options(default_speed=1.35):
         "speed_explicit": False,
         "lang": None,
         "export_srt": False,
+        "no_save": False,
         "auto_quit": False,
         "shot": None,
         "no_move_mouse": False,
@@ -212,6 +213,8 @@ def parse_cli_options(default_speed=1.35):
                 i += 1
             elif a == "--export-srt":
                 opts["export_srt"] = True
+            elif a == "--no-save":
+                opts["no_save"] = True
             elif a == "--auto-quit":
                 opts["auto_quit"] = True
             elif a.startswith("--shot="):
@@ -308,6 +311,19 @@ def ensure_nodes(datablock):
         except Exception:
             pass
     return nt
+
+
+def find_node_by_type(nt, name, node_type):
+    """Cari shader node berdasarkan nama standar dengan fallback tipe node (aman untuk .blend non-Inggris)."""
+    if nt is None:
+        return None
+    node = nt.nodes.get(name)
+    if node is not None:
+        return node
+    for n in nt.nodes:
+        if n.type == node_type:
+            return n
+    return None
 
 
 def ensure_collection(name="Model_Utama"):
@@ -617,15 +633,23 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
 
     if st in ("all", "floor"):
         floor_name = "Lantai_Studio"
+        want_size = max(24.0, r * 42.0)
         floor_obj = bpy.data.objects.get(floor_name)
         if floor_obj is None:
             bm = bmesh.new()
-            bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=max(24.0, r * 42.0))
+            bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=want_size)
             mesh = bpy.data.meshes.new(floor_name + "_Mesh")
             bm.to_mesh(mesh)
             bm.free()
             floor_obj = bpy.data.objects.new(floor_name, mesh)
             link_to_col(floor_obj, col_studio)
+        elif floor_obj.type == "MESH":
+            bpy.context.view_layer.update()
+            cur_w = max(0.01, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
+            if cur_w < want_size * 0.9:
+                mult = want_size / cur_w
+                floor_obj.scale.x *= mult
+                floor_obj.scale.y *= mult
         floor_obj.location = (center.x, center.y, 0.0)
         if mat_floor is not None:
             assign_material([floor_obj], mat_floor, replace=True)
@@ -636,7 +660,7 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
             world = bpy.data.worlds.new("World")
             bpy.context.scene.world = world
         nt = ensure_nodes(world)
-        bg = nt.nodes.get("Background")
+        bg = find_node_by_type(nt, "Background", "BACKGROUND")
         if bg:
             bg.inputs["Color"].default_value = (0.19, 0.21, 0.24, 1.0)
             bg.inputs["Strength"].default_value = 0.85
@@ -1626,7 +1650,10 @@ class ViewportHUD:
         region = bpy.context.region
         if not region:
             return
-        if not self.show_hud:
+        now_t = time.time()
+        has_toast = bool(self.toast_text and now_t < self.toast_until)
+        has_ring = bool(self.ring_pos is not None and self.ring_alpha > 0.01)
+        if not self.show_hud and not self.show_screencast and not has_toast and not has_ring and not self.ripples:
             return
         rw, rh = region.width, region.height
         ui_s = max(1.0, min(2.0, get_ui_scale()))
@@ -1639,74 +1666,75 @@ class ViewportHUD:
         gpu.state.blend_set("ALPHA")
 
         # 1. Bar HUD utama (skala proporsional 1080p/1440p/4K HiDPI)
-        self._draw_rect(bx, by, bar_w, bar_h, (0.06, 0.075, 0.10, 0.90))
-        self._draw_rect_outline(bx, by, bar_w, bar_h, (0.28, 0.36, 0.48, 0.55))
-        accent = (0.99, 0.75, 0.14, 0.75) if self.paused else (0.22, 0.74, 0.97, 0.45)
-        self._draw_rect(bx, by + bar_h - int(round(2 * ui_s)), bar_w, int(round(2 * ui_s)), accent)
+        if self.show_hud:
+            self._draw_rect(bx, by, bar_w, bar_h, (0.06, 0.075, 0.10, 0.90))
+            self._draw_rect_outline(bx, by, bar_w, bar_h, (0.28, 0.36, 0.48, 0.55))
+            accent = (0.99, 0.75, 0.14, 0.75) if self.paused else (0.22, 0.74, 0.97, 0.45)
+            self._draw_rect(bx, by + bar_h - int(round(2 * ui_s)), bar_w, int(round(2 * ui_s)), accent)
 
-        prog_h = int(round(5 * ui_s))
-        self._draw_rect(bx, by, bar_w, prog_h, (0.12, 0.16, 0.22, 0.95))
-        if self.progress > 0:
-            pcol = (0.99, 0.75, 0.14, 1.0) if self.paused else (0.22, 0.74, 0.97, 1.0)
-            self._draw_rect(bx, by, bar_w * self.progress, prog_h, pcol)
+            prog_h = int(round(5 * ui_s))
+            self._draw_rect(bx, by, bar_w, prog_h, (0.12, 0.16, 0.22, 0.95))
+            if self.progress > 0:
+                pcol = (0.99, 0.75, 0.14, 1.0) if self.paused else (0.22, 0.74, 0.97, 1.0)
+                self._draw_rect(bx, by, bar_w * self.progress, prog_h, pcol)
 
-        badge_text = _tr(self.lang, "paused_badge") if self.paused else self.shortcut
-        blf.size(font_id, int(round(14 * ui_s)))
-        sw_txt, _ = blf.dimensions(font_id, badge_text)
-        pill_pad = int(round(22 * ui_s))
-        pill_w = min(bar_w * 0.45, sw_txt + pill_pad)
-        badge_fit = _fit_text_ellipsis(font_id, badge_text, pill_w - pill_pad)
-        pill_h = int(round(26 * ui_s))
-        px = bx + bar_w - pill_w - int(round(16 * ui_s))
-        py = by + bar_h - pill_h - int(round(10 * ui_s))
-        self._draw_rect(px, py, pill_w, pill_h, (0.18, 0.14, 0.08, 0.98) if self.paused else (0.14, 0.19, 0.27, 0.98))
-        self._draw_rect(px, py, pill_w, int(round(2 * ui_s)), (0.98, 0.75, 0.14, 0.95))
+            badge_text = _tr(self.lang, "paused_badge") if self.paused else self.shortcut
+            blf.size(font_id, int(round(14 * ui_s)))
+            sw_txt, _ = blf.dimensions(font_id, badge_text)
+            pill_pad = int(round(22 * ui_s))
+            pill_w = min(bar_w * 0.45, sw_txt + pill_pad)
+            badge_fit = _fit_text_ellipsis(font_id, badge_text, pill_w - pill_pad)
+            pill_h = int(round(26 * ui_s))
+            px = bx + bar_w - pill_w - int(round(16 * ui_s))
+            py = by + bar_h - pill_h - int(round(10 * ui_s))
+            self._draw_rect(px, py, pill_w, pill_h, (0.18, 0.14, 0.08, 0.98) if self.paused else (0.14, 0.19, 0.27, 0.98))
+            self._draw_rect(px, py, pill_w, int(round(2 * ui_s)), (0.98, 0.75, 0.14, 0.95))
 
-        # Pill timer durasi live (00:42 / 01:52) di sebelah kiri pill shortcut agar kreator OBS/Shorts pas durasi
-        left_limit = px
-        if self.time_label and bar_w >= int(round(520 * ui_s)):
-            blf.size(font_id, int(round(12 * ui_s)))
-            tt_w, _ = blf.dimensions(font_id, self.time_label)
-            t_pad = int(round(16 * ui_s))
-            t_box_w = tt_w + t_pad
-            t_x = px - t_box_w - int(round(8 * ui_s))
-            if t_x > bx + int(round(200 * ui_s)):
-                self._draw_rect(t_x, py, t_box_w, pill_h, (0.10, 0.14, 0.20, 0.96))
-                self._draw_rect_outline(t_x, py, t_box_w, pill_h, (0.28, 0.36, 0.48, 0.55))
-                blf.color(font_id, 0.78, 0.86, 0.94, 0.96)
-                blf.position(font_id, t_x + int(round(8 * ui_s)), py + int(round(7 * ui_s)), 0)
-                blf.draw(font_id, self.time_label)
-                left_limit = t_x
+            # Pill timer durasi live (00:42 / 01:52) di sebelah kiri pill shortcut agar kreator OBS/Shorts pas durasi
+            left_limit = px
+            if self.time_label and bar_w >= int(round(520 * ui_s)):
+                blf.size(font_id, int(round(12 * ui_s)))
+                tt_w, _ = blf.dimensions(font_id, self.time_label)
+                t_pad = int(round(16 * ui_s))
+                t_box_w = tt_w + t_pad
+                t_x = px - t_box_w - int(round(8 * ui_s))
+                if t_x > bx + int(round(200 * ui_s)):
+                    self._draw_rect(t_x, py, t_box_w, pill_h, (0.10, 0.14, 0.20, 0.96))
+                    self._draw_rect_outline(t_x, py, t_box_w, pill_h, (0.28, 0.36, 0.48, 0.55))
+                    blf.color(font_id, 0.78, 0.86, 0.94, 0.96)
+                    blf.position(font_id, t_x + int(round(8 * ui_s)), py + int(round(7 * ui_s)), 0)
+                    blf.draw(font_id, self.time_label)
+                    left_limit = t_x
 
-        # Anti-collision header kiri vs pill timer/kanan
-        blf.size(font_id, int(round(14 * ui_s)))
-        avail_left = max(80, (left_limit - int(round(14 * ui_s))) - (bx + int(round(18 * ui_s))))
-        header_fit = _fit_text_ellipsis(font_id, f"{self.chapter_prefix}{self.step_label}", avail_left)
-        blf.color(font_id, 0.49, 0.83, 0.99, 1.0)
-        blf.position(font_id, bx + int(round(18 * ui_s)), by + bar_h - int(round(28 * ui_s)), 0)
-        blf.draw(font_id, header_fit)
+            # Anti-collision header kiri vs pill timer/kanan
+            blf.size(font_id, int(round(14 * ui_s)))
+            avail_left = max(80, (left_limit - int(round(14 * ui_s))) - (bx + int(round(18 * ui_s))))
+            header_fit = _fit_text_ellipsis(font_id, f"{self.chapter_prefix}{self.step_label}", avail_left)
+            blf.color(font_id, 0.49, 0.83, 0.99, 1.0)
+            blf.position(font_id, bx + int(round(18 * ui_s)), by + bar_h - int(round(28 * ui_s)), 0)
+            blf.draw(font_id, header_fit)
 
-        blf.size(font_id, int(round(14 * ui_s)))
-        blf.color(font_id, 0.99, 0.78, 0.22, 1.0)
-        blf.position(font_id, px + int(round(11 * ui_s)), py + int(round(7 * ui_s)), 0)
-        blf.draw(font_id, badge_fit)
+            blf.size(font_id, int(round(14 * ui_s)))
+            blf.color(font_id, 0.99, 0.78, 0.22, 1.0)
+            blf.position(font_id, px + int(round(11 * ui_s)), py + int(round(7 * ui_s)), 0)
+            blf.draw(font_id, badge_fit)
 
-        # Anti-overflow deskripsi utama (auto-shrink font 18 -> 16 -> 15 -> 14 * ui_s lalu elipsis)
-        max_desc_w = bar_w - int(round(36 * ui_s))
-        chosen_sz = int(round(14 * ui_s))
-        for sz in (18, 16, 15, 14):
-            sc_sz = int(round(sz * ui_s))
-            blf.size(font_id, sc_sz)
-            if blf.dimensions(font_id, self.desc)[0] <= max_desc_w:
-                chosen_sz = sc_sz
-                break
-        blf.size(font_id, chosen_sz)
-        desc_fit = _fit_text_ellipsis(font_id, self.desc, max_desc_w)
-        blf.color(font_id, 0.97, 0.98, 0.99, 1.0)
-        blf.position(font_id, bx + int(round(18 * ui_s)), by + int(round(20 * ui_s)), 0)
-        blf.draw(font_id, desc_fit)
+            # Anti-overflow deskripsi utama (auto-shrink font 18 -> 16 -> 15 -> 14 * ui_s lalu elipsis)
+            max_desc_w = bar_w - int(round(36 * ui_s))
+            chosen_sz = int(round(14 * ui_s))
+            for sz in (18, 16, 15, 14):
+                sc_sz = int(round(sz * ui_s))
+                blf.size(font_id, sc_sz)
+                if blf.dimensions(font_id, self.desc)[0] <= max_desc_w:
+                    chosen_sz = sc_sz
+                    break
+            blf.size(font_id, chosen_sz)
+            desc_fit = _fit_text_ellipsis(font_id, self.desc, max_desc_w)
+            blf.color(font_id, 0.97, 0.98, 0.99, 1.0)
+            blf.position(font_id, bx + int(round(18 * ui_s)), by + int(round(20 * ui_s)), 0)
+            blf.draw(font_id, desc_fit)
 
-        # 2. Widget Screencast Keys & Mouse (ukur lebar eksak — nol tabrakan dengan HUD bar!)
+        # 2. Widget Screencast Keys & Mouse (ukur lebar eksak — tetap tampil walau show_hud=False!)
         if self.show_screencast:
             tools_w = 0
             area = getattr(bpy.context, "area", None)
@@ -1716,11 +1744,11 @@ class ViewportHUD:
                         tools_w = max(tools_w, int(r.width))
             exact_w, _ = self._measure_screencast_width(font_id, ui_s=ui_s)
             wx = tools_w + int(round(18 * ui_s))
-            wy = by if bx >= (wx + exact_w + int(round(18 * ui_s))) else (by + bar_h + int(round(12 * ui_s)))
+            wy = by if ((not self.show_hud) or bx >= (wx + exact_w + int(round(18 * ui_s)))) else (by + bar_h + int(round(12 * ui_s)))
             self._draw_screencast_widget(wx, wy, font_id, ui_s=ui_s)
 
         # 3. Callout badge opsional di kanan-atas viewport (HiDPI 4K safe — bebas dari Options & gizmo XYZ!)
-        if self.target_badge:
+        if self.show_hud and self.target_badge:
             blf.size(font_id, int(round(13 * ui_s)))
             tw, _ = blf.dimensions(font_id, self.target_badge)
             bw, bh = tw + int(round(22 * ui_s)), int(round(26 * ui_s))
@@ -1734,8 +1762,7 @@ class ViewportHUD:
             blf.draw(font_id, self.target_badge)
 
         # 3b. Toast notifikasi sementara (tengah-atas viewport, tidak menimpa target_badge!)
-        now_t = time.time()
-        if self.toast_text and now_t < self.toast_until:
+        if has_toast:
             blf.size(font_id, int(round(14 * ui_s)))
             tw, _ = blf.dimensions(font_id, self.toast_text)
             bw, bh = tw + int(round(26 * ui_s)), int(round(28 * ui_s))
@@ -1747,7 +1774,7 @@ class ViewportHUD:
             blf.draw(font_id, self.toast_text)
 
         # 4. Cincin sorot target 3D ganda
-        if self.ring_pos is not None and self.ring_alpha > 0.01:
+        if has_ring:
             self._draw_ring(self.ring_pos[0], self.ring_pos[1], 18, (0.22, 0.74, 0.97, self.ring_alpha))
             self._draw_ring(self.ring_pos[0], self.ring_pos[1], 7, (0.99, 0.78, 0.22, self.ring_alpha))
 
@@ -2092,7 +2119,7 @@ class DemoDirector:
             state["orig_loc"] = [o.location.copy() for o in objs]
             state["pivots_world"] = [compute_bounds([o], include_hidden=True)["center"] for o in objs]
             state["pivots_local"] = [
-                (o.parent.matrix_world.inverted() @ pw) if o.parent is not None else pw.copy()
+                (o.parent.matrix_world.inverted_safe() @ pw) if o.parent is not None else pw.copy()
                 for o, pw in zip(objs, state["pivots_world"])
             ]
             state["rot_m"] = [o.matrix_basis.to_quaternion().to_matrix() for o in objs]
@@ -2163,7 +2190,7 @@ class DemoDirector:
             state["dst"] = [o.location.copy() for o in objs]
             off_w = Vector(slide_offset)
             state["offs"] = [
-                (o.parent.matrix_world.inverted().to_3x3() @ off_w) if o.parent is not None else off_w.copy()
+                (o.parent.matrix_world.inverted_safe().to_3x3() @ off_w) if o.parent is not None else off_w.copy()
                 for o in objs
             ]
             state["pulsed"] = [False] * len(objs)
@@ -2218,35 +2245,55 @@ class DemoDirector:
         self.add_phase(dur, _start, _tick)
 
     def add_mesh_build_phase(self, objs_fn, idx, desc, shortcut="Mesh Build", dur=2.0, keys=("Shift", "A", "E"), mouse_btn="LMB"):
-        """Bangun poligon mesh secara bertahap (face-by-face via modifier DemoBuild, bersih otomatis & ESC-safe!)."""
-        state = {"objs": [], "p0": Vector((0, 0, 0)), "p1": Vector((0, 0, 0))}
+        """Bangun poligon mesh secara bertahap (face-by-face via modifier DemoBuild, bersih otomatis & aman untuk non-MESH!)."""
+        state = {"objs": [], "other_objs": [], "other_scales": [], "p0": Vector((0, 0, 0)), "p1": Vector((0, 0, 0))}
 
         def _start():
             exit_edit_mode()
             self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
-            objs = [o for o in _iter_target_objects(objs_fn) if o.type == "MESH"]
-            state["objs"] = objs
-            if not objs:
+            all_objs = _iter_target_objects(objs_fn)
+            mesh_objs = [o for o in all_objs if o.type == "MESH"]
+            other_objs = [o for o in all_objs if o.type != "MESH"]
+            state["objs"] = mesh_objs
+            state["other_objs"] = other_objs
+            state["other_scales"] = [o.scale.copy() for o in other_objs]
+            if not all_objs:
                 return
-            for o in objs:
+            for o in mesh_objs:
                 o.hide_viewport = False
                 o.hide_render = False
                 mod = o.modifiers.get("DemoBuild") or o.modifiers.new("DemoBuild", "BUILD")
                 mod.frame_start = 1.0
                 mod.frame_duration = 100.0
-            bpy.context.scene.frame_set(1)
-            select_only(objs)
-            b = compute_bounds(objs, include_hidden=True)
+            for o, sc0 in zip(other_objs, state["other_scales"]):
+                o.hide_viewport = False
+                o.hide_render = False
+                if o.type == "CURVE":
+                    o.data.bevel_factor_start = 0.0
+                    o.data.bevel_factor_end = 0.01
+                else:
+                    o.scale = sc0 * 0.05
+            if mesh_objs:
+                bpy.context.scene.frame_set(1)
+            select_only(all_objs)
+            b = compute_bounds(all_objs, include_hidden=True)
             state["p0"] = b["min"].copy()
             state["p1"] = b["max"].copy()
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
-            objs = state["objs"]
-            if not objs:
+            mesh_objs = state["objs"]
+            other_objs = state["other_objs"]
+            if not mesh_objs and not other_objs:
                 return
             e = ease_in_out(t)
-            bpy.context.scene.frame_set(int(max(1, min(101, 1 + e * 100))))
+            if mesh_objs:
+                bpy.context.scene.frame_set(int(max(1, min(101, 1 + e * 100))))
+            for o, sc0 in zip(other_objs, state["other_scales"]):
+                if o.type == "CURVE":
+                    o.data.bevel_factor_end = max(0.01, e)
+                else:
+                    o.scale = sc0 * max(0.05, ease_out_back(t))
             p3 = state["p0"].lerp(state["p1"], e)
             sp = project_3d_to_screen(p3)
             if sp:
@@ -2256,11 +2303,19 @@ class DemoDirector:
                     self.move_cursor_smooth(sp, factor=0.30, max_step=52.0)
             self.hud.set_ring_3d(p3, alpha=0.85 * (1.0 - 0.4 * t))
             if t >= 1.0:
-                for o in objs:
+                for o in mesh_objs:
                     mod = o.modifiers.get("DemoBuild")
                     if mod:
                         o.modifiers.remove(mod)
-                bpy.context.scene.frame_set(1)
+                for o, sc0 in zip(other_objs, state["other_scales"]):
+                    o.hide_viewport = False
+                    o.hide_render = False
+                    if o.type == "CURVE":
+                        o.data.bevel_factor_end = 1.0
+                    else:
+                        o.scale = sc0
+                if mesh_objs:
+                    bpy.context.scene.frame_set(1)
                 self.hud.pulse_click_3d(state["p0"].lerp(state["p1"], 0.5))
                 self.hud.clear_ring()
 
@@ -2652,6 +2707,7 @@ class DemoDirector:
             state["rot_mode"] = [o.rotation_mode for o in objs]
             state["rot0_e"] = [o.rotation_euler.copy() for o in objs]
             state["rot0_q"] = [o.rotation_quaternion.copy() for o in objs]
+            state["rot0_aa"] = [tuple(o.rotation_axis_angle) for o in objs]
             state["center"] = compute_bounds(objs, include_hidden=True)["center"] if objs else Vector((0.0, 0.0, 0.0))
             select_only(objs)
             self.mouse_start = get_cursor_pos()
@@ -2664,21 +2720,28 @@ class DemoDirector:
             rd = Vector([math.radians(a) for a in rot_delta_deg])
             ld = Vector(loc_delta)
             dq = Euler((rd.x * w, rd.y * w, rd.z * w), "XYZ").to_quaternion()
-            for o, l0, rm, r0_e, r0_q in zip(objs, state["loc0"], state["rot_mode"], state["rot0_e"], state["rot0_q"]):
+            for o, l0, rm, r0_e, r0_q, r0_aa in zip(objs, state["loc0"], state["rot_mode"], state["rot0_e"], state["rot0_q"], state["rot0_aa"]):
                 o.location = l0 + ld * w
                 if rm == "QUATERNION":
                     o.rotation_quaternion = r0_q @ dq
+                elif rm == "AXIS_ANGLE":
+                    q0 = Matrix.Rotation(r0_aa[0], 3, Vector(r0_aa[1:4])).to_quaternion() if Vector(r0_aa[1:4]).length > 1e-6 else Euler((0, 0, 0), "XYZ").to_quaternion()
+                    ax, ang = (q0 @ dq).to_axis_angle()
+                    o.rotation_axis_angle = (ang, ax.x, ax.y, ax.z)
                 else:
-                    o.rotation_euler = Euler((r0_e.x + rd.x * w, r0_e.y + rd.y * w, r0_e.z + rd.z * w), "XYZ")
+                    order = r0_e.order if getattr(r0_e, "order", None) in ("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX") else "XYZ"
+                    o.rotation_euler = Euler((r0_e.x + rd.x * w, r0_e.y + rd.y * w, r0_e.z + rd.z * w), order)
             sp = project_3d_to_screen(state["center"])
             self.move_mouse_toward(sp, min(1.0, t * 1.3))
             self.hud.set_ring_3d(state["center"], alpha=0.82 * (1.0 - 0.4 * t))
             if t >= 1.0:
                 if ping_pong:
-                    for o, l0, rm, r0_e, r0_q in zip(objs, state["loc0"], state["rot_mode"], state["rot0_e"], state["rot0_q"]):
+                    for o, l0, rm, r0_e, r0_q, r0_aa in zip(objs, state["loc0"], state["rot_mode"], state["rot0_e"], state["rot0_q"], state["rot0_aa"]):
                         o.location = l0
                         if rm == "QUATERNION":
                             o.rotation_quaternion = r0_q
+                        elif rm == "AXIS_ANGLE":
+                            o.rotation_axis_angle = r0_aa
                         else:
                             o.rotation_euler = r0_e
                 self.hud.clear_ring()
@@ -2797,11 +2860,12 @@ class DemoDirector:
                 set_subsurf_preview_mode(restore_subsurf_col, preview=False)
             self.hud.clear_chapter()
             out_blend = os.path.join(self.script_dir, blend_filename)
-            try:
-                bpy.ops.wm.save_as_mainfile(filepath=out_blend)
-                print("[SAVED]", out_blend, flush=True)
-            except Exception as exc:
-                print("[WARN] save failed:", exc, flush=True)
+            if not self.opts.get("no_save"):
+                try:
+                    bpy.ops.wm.save_as_mainfile(filepath=out_blend)
+                    print("[SAVED]", out_blend, flush=True)
+                except Exception as exc:
+                    print("[WARN] save failed:", exc, flush=True)
             self.hud.set(
                 _tr(self.lang, "done_lbl", total=self.total_steps),
                 _tr(self.lang, "done_desc", title=self.title),

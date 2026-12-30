@@ -91,18 +91,19 @@ exit /b 0
 set "EXTRA_ARGS="
 :collect_args
 if "%~1"=="" goto :args_done
-if defined EXTRA_ARGS (
-    call set "EXTRA_ARGS=%%EXTRA_ARGS%% %1"
-) else (
-    set "EXTRA_ARGS=%1"
-)
+if defined EXTRA_ARGS goto :append_arg
+set "EXTRA_ARGS=%1"
+shift
+goto :collect_args
+:append_arg
+set "EXTRA_ARGS=%EXTRA_ARGS% %1"
 shift
 goto :collect_args
 :args_done
 
 echo ==============================================================
-echo   Blender : %BLENDER_EXE%
-echo   Script  : %DEMO_SCRIPT%
+echo   Blender : "%BLENDER_EXE%"
+echo   Script  : "%DEMO_SCRIPT%"
 echo   Rekam   : Siapkan OBS / Win+G (hitung mundur 3 detik)
 echo   Kontrol : SPACE = Pause/Lanjut  ^|  Panah Kanan = Skip
 echo             Panah Atas/Bawah = Kecepatan  ^|  ESC = Stop
