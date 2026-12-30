@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "detail_preset": "ultra",
+  "speed": 1.45,
+  "gpu_backend": "opengl",
+  "output_dir": "",
+  "blender_exe": "",
+  "language": "id",
+  "features": {
+    "edit_mode": true,
+    "wireframe_inspect": true,
+    "mechanical_test": true,
+    "staged_materials": true,
+    "staged_studio_lights": true,
+    "click_each_ripples": true,
+    "show_hud": true,
+    "show_screencast": true,
+    "headless_first": true
+  }
+}

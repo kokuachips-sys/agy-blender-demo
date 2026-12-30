@@ -1,0 +1,21 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "Blender Demo Studio",
+  "description": "Atur preset detail (Low / Medium / High / Ultra), kecepatan pemutaran, GPU backend, sakelar fitur modeling & HUD, dan kelola galeri demo Blender lokal.",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "Blender Demo Studio",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Blender Demo Studio"
+      }
+    ]
+  }
+}

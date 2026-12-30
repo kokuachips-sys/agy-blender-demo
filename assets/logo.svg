@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="14" y1="10" x2="114" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="cubeTop" x1="64" y1="22" x2="64" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+    <linearGradient id="cubeLeft" x1="26" y1="44" x2="64" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="cubeRight" x1="64" y1="44" x2="102" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D4ED8"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#bg)" stroke="#334155" stroke-width="3"/>
+  <!-- Isometric 3D Mesh Cube -->
+  <polygon points="64,24 100,44 64,64 28,44" fill="url(#cubeTop)"/>
+  <polygon points="28,44 64,64 64,102 28,82" fill="url(#cubeLeft)"/>
+  <polygon points="100,44 64,64 64,102 100,82" fill="url(#cubeRight)"/>
+  <!-- Wireframe Highlight Lines -->
+  <path d="M64 24 L100 44 L100 82 L64 102 L28 82 L28 44 Z M28 44 L64 64 L100 44 M64 64 L64 102"
+        stroke="#F8FAFC" stroke-opacity="0.72" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- Animated Cursor / Click Ripple Badge -->
+  <circle cx="94" cy="94" r="19" fill="#0F172A" stroke="#38BDF8" stroke-width="2.5"/>
+  <circle cx="94" cy="94" r="13" stroke="#FB923C" stroke-opacity="0.55" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <polygon points="88,83 88,103 93.5,98 98,105 101,103.2 96.5,96 103,95" fill="#F8FAFC"/>
+</svg>

@@ -1,0 +1,17 @@
+# Python / Blender artifacts
+__pycache__/
+*.py[cod]
+*.blend
+*.blend1
+
+# Temporary verification & OS files
+cek_*.png
+cal*.png
+ui_calibration_preview.png
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
+
+# Local user settings (stored outside repo in ~/.gemini/config/)
+agy-blender-demo.settings.json

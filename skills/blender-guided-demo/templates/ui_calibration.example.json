@@ -1,0 +1,26 @@
+{
+  "_note": "Salin sebagai ui_calibration.json di sebelah model_demo.py bila resolusi/tema Blender lain membuat crosshair bergeser. Jalankan 'Jalankan Demo.bat calibrate' untuk melihat titik crosshair saat ini.",
+  "shading_offsets_from_right": {
+    "WIREFRAME": 96,
+    "SOLID": 76,
+    "MATERIAL": 58,
+    "RENDERED": 38
+  },
+  "props_tab_x": 16,
+  "props_tabs_from_top": {
+    "TOOL": 22,
+    "RENDER": 58,
+    "OUTPUT": 86,
+    "VIEW_LAYER": 114,
+    "SCENE": 142,
+    "WORLD": 198,
+    "COLLECTION": 234,
+    "OBJECT": 270,
+    "MODIFIER": 298,
+    "PARTICLE": 326,
+    "PHYSICS": 354,
+    "CONSTRAINT": 382,
+    "DATA": 410,
+    "MATERIAL": 438
+  }
+}

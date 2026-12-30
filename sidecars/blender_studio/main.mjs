@@ -1,0 +1,958 @@
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PLUGIN_ROOT = path.resolve(__dirname, '..', '..');
+const HTML_PATH = path.join(__dirname, 'ui.html');
+const PLUGIN_JSON_PATH = path.join(PLUGIN_ROOT, 'plugin.json');
+const DEFAULT_SETTINGS_PATH = path.join(PLUGIN_ROOT, 'settings.default.json');
+const USER_SETTINGS_PATH = path.join(os.homedir(), '.gemini', 'config', 'agy-blender-demo.settings.json');
+const DEFAULT_OUTPUT_DIR = path.join(os.homedir(), 'blender-demo');
+
+const FALLBACK_DEFAULT_SETTINGS = {
+  schema_version: 1,
+  detail_preset: 'ultra',
+  speed: 1.45,
+  gpu_backend: 'opengl',
+  output_dir: '',
+  blender_exe: '',
+  language: 'id',
+  features: {
+    edit_mode: true,
+    wireframe_inspect: true,
+    mechanical_test: true,
+    staged_materials: true,
+    staged_studio_lights: true,
+    click_each_ripples: true,
+    show_hud: true,
+    show_screencast: true,
+    headless_first: true,
+  },
+};
+
+const PRESETS = [
+  {
+    id: 'low',
+    name: 'Low',
+    label: 'Ringkas & Cepat',
+    steps: '12–20 langkah',
+    objects: '15–35 objek',
+    duration: '~45–60 detik',
+    edit_mode_runs: '1× Edit Mode',
+    material_stages: '1 tahap PBR',
+    studio_mode: 'Studio 1-tahap',
+    summary: 'Cocok untuk properti sederhana, meja/kursi dasar, atau preview cepat.',
+    recommended_features: {
+      edit_mode: true,
+      wireframe_inspect: false,
+      mechanical_test: false,
+      staged_materials: false,
+      staged_studio_lights: false,
+      click_each_ripples: false,
+    },
+  },
+  {
+    id: 'medium',
+    name: 'Medium',
+    label: 'Standar Seimbang',
+    steps: '25–45 langkah',
+    objects: '35–60 objek',
+    duration: '~1,5–2,5 menit',
+    edit_mode_runs: '2× Edit Mode',
+    material_stages: '2–3 tahap PBR',
+    studio_mode: 'Studio 1-tahap',
+    summary: 'Ideal untuk furnitur modern, kursi gaming, gadget, atau produk harian.',
+    recommended_features: {
+      edit_mode: true,
+      wireframe_inspect: false,
+      mechanical_test: true,
+      staged_materials: true,
+      staged_studio_lights: false,
+      click_each_ripples: true,
+    },
+  },
+  {
+    id: 'high',
+    name: 'High',
+    label: 'Detail Tinggi',
+    steps: '50–75 langkah',
+    objects: '60–85 objek',
+    duration: '~3–4 menit',
+    edit_mode_runs: '3–4× Edit Mode',
+    material_stages: '4 tahap PBR',
+    studio_mode: 'Studio bertahap',
+    summary: 'Pas untuk mesin, senjata sci-fi, hero prop, atau arsitektur detail.',
+    recommended_features: {
+      edit_mode: true,
+      wireframe_inspect: true,
+      mechanical_test: true,
+      staged_materials: true,
+      staged_studio_lights: true,
+      click_each_ripples: true,
+    },
+  },
+  {
+    id: 'ultra',
+    name: 'Ultra',
+    label: 'Ultra-Detail Sinematik',
+    steps: '80–120+ langkah',
+    objects: '80–140 objek',
+    duration: '~4,5–7 menit',
+    edit_mode_runs: '4–6× Edit Mode',
+    material_stages: '5–6 tahap PBR',
+    studio_mode: 'Studio 4-lampu bertahap',
+    summary: 'Maksimal untuk mobil lengkap, mecha, atau konten tutorial YouTube.',
+    recommended_features: {
+      edit_mode: true,
+      wireframe_inspect: true,
+      mechanical_test: true,
+      staged_materials: true,
+      staged_studio_lights: true,
+      click_each_ripples: true,
+    },
+  },
+];
+
+const PRESET_MAP = new Map(PRESETS.map((p) => [p.id, p]));
+
+function readJsonSafe(filePath, fallback) {
+  try {
+    if (!existsSync(filePath)) return fallback;
+    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.6.1' });
+const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
+
+function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
+  const src = input && typeof input === 'object' ? input : {};
+  const baseFeats = (base && base.features) || FALLBACK_DEFAULT_SETTINGS.features;
+  const inFeats = src.features && typeof src.features === 'object' ? src.features : {};
+
+  const preset = typeof src.detail_preset === 'string' && PRESET_MAP.has(src.detail_preset.toLowerCase())
+    ? src.detail_preset.toLowerCase()
+    : base.detail_preset;
+
+  let speed = Number(src.speed);
+  if (!Number.isFinite(speed)) speed = Number(base.speed) || 1.45;
+  speed = Math.round(Math.min(3.0, Math.max(0.5, speed)) * 100) / 100;
+
+  const gpuBackend = typeof src.gpu_backend === 'string' && ['opengl', 'vulkan'].includes(src.gpu_backend.toLowerCase())
+    ? src.gpu_backend.toLowerCase()
+    : base.gpu_backend;
+
+  const language = typeof src.language === 'string' && ['id', 'en'].includes(src.language.toLowerCase())
+    ? src.language.toLowerCase()
+    : base.language;
+
+  const outputDir = typeof src.output_dir === 'string' ? src.output_dir.trim().slice(0, 400) : String(base.output_dir || '');
+  const blenderExe = typeof src.blender_exe === 'string' ? src.blender_exe.trim().slice(0, 400) : String(base.blender_exe || '');
+
+  const features = {};
+  for (const key of Object.keys(FALLBACK_DEFAULT_SETTINGS.features)) {
+    if (typeof inFeats[key] === 'boolean') {
+      features[key] = inFeats[key];
+    } else if (typeof baseFeats[key] === 'boolean') {
+      features[key] = baseFeats[key];
+    } else {
+      features[key] = FALLBACK_DEFAULT_SETTINGS.features[key];
+    }
+  }
+
+  return {
+    schema_version: 1,
+    detail_preset: preset,
+    speed,
+    gpu_backend: gpuBackend,
+    output_dir: outputDir,
+    blender_exe: blenderExe,
+    language,
+    features,
+  };
+}
+
+function loadSettings() {
+  const saved = readJsonSafe(USER_SETTINGS_PATH, null);
+  return saved ? sanitizeSettings(saved, DEFAULT_SETTINGS) : sanitizeSettings(DEFAULT_SETTINGS, FALLBACK_DEFAULT_SETTINGS);
+}
+
+function saveSettingsAtomic(settings) {
+  const clean = sanitizeSettings(settings, DEFAULT_SETTINGS);
+  const dir = path.dirname(USER_SETTINGS_PATH);
+  mkdirSync(dir, { recursive: true });
+  const payload = JSON.stringify(clean, null, 2) + '\n';
+  const tmpPath = `${USER_SETTINGS_PATH}.tmp.${process.pid}.${Date.now()}`;
+  writeFileSync(tmpPath, payload, 'utf8');
+  try {
+    renameSync(tmpPath, USER_SETTINGS_PATH);
+  } catch {
+    copyFileSync(tmpPath, USER_SETTINGS_PATH);
+    try { unlinkSync(tmpPath); } catch {}
+  }
+  return clean;
+}
+
+function resolveOutputDir(settings) {
+  const raw = (settings && settings.output_dir ? settings.output_dir : '').trim();
+  if (!raw) return DEFAULT_OUTPUT_DIR;
+  if (raw.startsWith('~')) {
+    return path.resolve(path.join(os.homedir(), raw.slice(1)));
+  }
+  return path.resolve(raw);
+}
+
+// ---------------------------------------------------------------------------
+// Blender Auto-Detection (cached per custom path)
+// ---------------------------------------------------------------------------
+let blenderCache = { key: null, data: null, checkedAt: 0 };
+
+function probeBlenderVersion(exePath) {
+  try {
+    const out = execFileSync(exePath, ['--version'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const firstLine = (out || '').split(/\r?\n/)[0]?.trim() || '';
+    const m = firstLine.match(/Blender\s+([0-9]+(?:\.[0-9]+)*)/i);
+    return m ? m[1] : (firstLine || 'Terdeteksi');
+  } catch {
+    return null;
+  }
+}
+
+function detectBlender(customExe = '', forceRefresh = false) {
+  const key = String(customExe || '').trim().toLowerCase();
+  const now = Date.now();
+  if (!forceRefresh && blenderCache.key === key && blenderCache.data && (now - blenderCache.checkedAt) < 30000) {
+    return blenderCache.data;
+  }
+
+  const candidates = [];
+  const pushIfExists = (exe, source) => {
+    if (!exe) return;
+    const norm = path.resolve(exe);
+    if (!candidates.some((c) => c.exe.toLowerCase() === norm.toLowerCase()) && existsSync(norm)) {
+      candidates.push({ exe: norm, source });
+    }
+  };
+
+  if (customExe && customExe.trim()) {
+    pushIfExists(customExe.trim(), 'custom');
+  }
+
+  const roots = [
+    { dir: 'C:\\Program Files\\Blender Foundation', source: 'program_files' },
+    { dir: path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Blender Foundation'), source: 'local_appdata' },
+  ];
+
+  for (const r of roots) {
+    if (!r.dir || !existsSync(r.dir)) continue;
+    try {
+      const entries = readdirSync(r.dir, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && /^Blender/i.test(d.name))
+        .map((d) => d.name)
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true, sensitivity: 'base' }));
+      for (const name of entries) {
+        pushIfExists(path.join(r.dir, name, 'blender.exe'), r.source);
+      }
+    } catch {}
+  }
+
+  pushIfExists('C:\\Program Files (x86)\\Steam\\steamapps\\common\\Blender\\blender.exe', 'steam');
+
+  try {
+    const whereOut = execFileSync('where', ['blender'], {
+      encoding: 'utf8',
+      timeout: 3000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    for (const line of whereOut.split(/\r?\n/)) {
+      const t = line.trim();
+      if (t) pushIfExists(t, 'path');
+    }
+  } catch {}
+
+  let result;
+  if (candidates.length > 0) {
+    const chosen = candidates[0];
+    const version = probeBlenderVersion(chosen.exe);
+    result = {
+      found: true,
+      exe: chosen.exe,
+      version: version || 'Terdeteksi',
+      source: chosen.source,
+      candidates: candidates.map((c) => c.exe),
+    };
+  } else {
+    result = {
+      found: false,
+      exe: '',
+      version: '',
+      source: 'none',
+      candidates: [],
+    };
+  }
+
+  blenderCache = { key, data: result, checkedAt: now };
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Local Demo Project Scanner & Safe Path Guards
+// ---------------------------------------------------------------------------
+function resolveSafeProjectDir(outputDir, slug) {
+  if (typeof slug !== 'string') return null;
+  const clean = slug.trim();
+  if (!clean || clean === '.' || clean === '..' || /[\\/:*?"<>|]/.test(clean)) return null;
+  const base = path.resolve(outputDir);
+  const full = path.resolve(base, clean);
+  if (full === base || !full.toLowerCase().startsWith((base + path.sep).toLowerCase())) {
+    return null;
+  }
+  if (!existsSync(full)) return null;
+  try {
+    if (!statSync(full).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  return full;
+}
+
+function resolveSafePreviewFile(projectDir, relFile) {
+  if (typeof relFile !== 'string') return null;
+  const clean = relFile.trim().replace(/^[/\\]+/, '');
+  if (!clean || clean.includes('..') || clean.includes(':')) return null;
+  const ext = path.extname(clean).toLowerCase();
+  if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) return null;
+  const base = path.resolve(projectDir);
+  const full = path.resolve(base, clean);
+  if (!full.toLowerCase().startsWith((base + path.sep).toLowerCase())) return null;
+  if (!existsSync(full)) return null;
+  try {
+    const st = statSync(full);
+    if (!st.isFile() || st.size > 10 * 1024 * 1024) return null;
+  } catch {
+    return null;
+  }
+  return { full, ext };
+}
+
+function readHeadText(filePath, maxBytes = 16384) {
+  try {
+    if (!existsSync(filePath)) return '';
+    const buf = readFileSync(filePath);
+    return buf.subarray(0, Math.min(buf.length, maxBytes)).toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+function prettifySlug(slug) {
+  return slug
+    .replace(/[-_]+/g, ' ')
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+function scanProjects(outputDir) {
+  const base = path.resolve(outputDir);
+  if (!existsSync(base)) return [];
+  let entries;
+  try {
+    entries = readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory());
+  } catch {
+    return [];
+  }
+
+  const projects = [];
+  for (const dir of entries) {
+    const slug = dir.name;
+    if (slug.startsWith('.')) continue;
+    const pDir = path.join(base, slug);
+    const demoPy = path.join(pDir, 'model_demo.py');
+    const batPath = path.join(pDir, 'Jalankan Demo.bat');
+    const hasDemoPy = existsSync(demoPy);
+    const hasBat = existsSync(batPath);
+    if (!hasDemoPy && !hasBat) continue;
+
+    const demoSrc = hasDemoPy ? readHeadText(demoPy, 20000) : '';
+    const coreSrc = readHeadText(path.join(pDir, 'blender_demo_core.py'), 4096);
+
+    const stepsMatch = demoSrc.match(/total_steps\s*=\s*(\d+)/);
+    const totalSteps = stepsMatch ? Number(stepsMatch[1]) : null;
+
+    const titleMatch = demoSrc.match(/demo_title\s*=\s*["']([^"']+)["']/)
+      || demoSrc.match(/title\s*=\s*["']([^"']+)["']/)
+      || demoSrc.match(/add_countdown\([^)]*title\s*=\s*["']([^"']+)["']/);
+    const title = titleMatch ? titleMatch[1].trim() : prettifySlug(slug);
+
+    const coreVerMatch = coreSrc.match(/CORE_VERSION\s*=\s*["']([^"']+)["']/);
+    const coreVersion = coreVerMatch ? coreVerMatch[1] : null;
+
+    // Detect .blend file
+    let blendFile = null;
+    let blendSizeMb = null;
+    let latestMtime = 0;
+    try {
+      for (const f of readdirSync(pDir)) {
+        const fp = path.join(pDir, f);
+        try {
+          const st = statSync(fp);
+          if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
+          if (f.toLowerCase().endsWith('.blend') && !blendFile) {
+            blendFile = f;
+            blendSizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
+          }
+        } catch {}
+      }
+    } catch {}
+
+    // Detect validation report
+    let dimsPass = null;
+    let dimsCount = null;
+    const valReportPath = path.join(pDir, 'renders', 'validation_report.json');
+    if (existsSync(valReportPath)) {
+      const rep = readJsonSafe(valReportPath, null);
+      if (rep && typeof rep === 'object') {
+        if (typeof rep.all_passed === 'boolean') dimsPass = rep.all_passed;
+        else if (typeof rep.passed === 'boolean') dimsPass = rep.passed;
+        if (Array.isArray(rep.checks)) dimsCount = rep.checks.length;
+        else if (Array.isArray(rep.results)) dimsCount = rep.results.length;
+      }
+    }
+
+    // Detect preview image & gallery renders
+    const previewCandidates = [
+      'renders/contact_sheet.png',
+      'contact_sheet.png',
+      'renders/clay_sheet.png',
+    ];
+    let previewFile = null;
+    for (const rel of previewCandidates) {
+      if (existsSync(path.join(pDir, rel))) {
+        previewFile = rel;
+        break;
+      }
+    }
+
+    const extraRenders = [];
+    const rendersDir = path.join(pDir, 'renders');
+    if (existsSync(rendersDir)) {
+      try {
+        for (const f of readdirSync(rendersDir)) {
+          if (/\.(png|jpg|jpeg|webp)$/i.test(f)) {
+            extraRenders.push(`renders/${f}`);
+          }
+        }
+      } catch {}
+    }
+
+    // Infer tier badge from step count
+    let inferredTier = null;
+    if (typeof totalSteps === 'number') {
+      if (totalSteps >= 75) inferredTier = 'ultra';
+      else if (totalSteps >= 48) inferredTier = 'high';
+      else if (totalSteps >= 22) inferredTier = 'medium';
+      else inferredTier = 'low';
+    }
+
+    projects.push({
+      slug,
+      title,
+      dir: pDir,
+      total_steps: totalSteps,
+      inferred_tier: inferredTier,
+      core_version: coreVersion,
+      has_bat: hasBat,
+      blend_file: blendFile,
+      blend_size_mb: blendSizeMb,
+      dims_pass: dimsPass,
+      dims_count: dimsCount,
+      preview_file: previewFile,
+      extra_renders: extraRenders,
+      modified_at: latestMtime ? new Date(latestMtime).toISOString() : null,
+      _mtime: latestMtime,
+    });
+  }
+
+  projects.sort((a, b) => (b._mtime || 0) - (a._mtime || 0));
+  return projects.map(({ _mtime, ...rest }) => rest);
+}
+
+// ---------------------------------------------------------------------------
+// Shared API Handlers (SidecarApp & Standalone HTTP)
+// ---------------------------------------------------------------------------
+function buildOverview(forceBlenderRefresh = false) {
+  const settings = loadSettings();
+  const resolvedOutputDir = resolveOutputDir(settings);
+  const blender = detectBlender(settings.blender_exe, forceBlenderRefresh);
+  const projects = scanProjects(resolvedOutputDir);
+  return {
+    ok: true,
+    plugin: {
+      name: PLUGIN_META.name || 'agy-blender-demo',
+      displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
+      version: PLUGIN_META.version || '0.6.1',
+    },
+    settings_path: USER_SETTINGS_PATH,
+    default_output_dir: DEFAULT_OUTPUT_DIR,
+    resolved_output_dir: resolvedOutputDir,
+    settings,
+    presets: PRESETS,
+    blender,
+    projects,
+  };
+}
+
+function handleGetOverview() {
+  return { status: 200, body: buildOverview(false) };
+}
+
+function handleRefresh() {
+  return { status: 200, body: buildOverview(true) };
+}
+
+function handleGetSettings() {
+  const settings = loadSettings();
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      settings_path: USER_SETTINGS_PATH,
+      resolved_output_dir: resolveOutputDir(settings),
+      settings,
+    },
+  };
+}
+
+function handlePutSettings(data) {
+  if (!data || typeof data !== 'object') {
+    return { status: 400, body: { ok: false, error: 'Payload pengaturan tidak valid.' } };
+  }
+  const current = loadSettings();
+  const merged = {
+    ...current,
+    ...data,
+    features: {
+      ...current.features,
+      ...(data.features && typeof data.features === 'object' ? data.features : {}),
+    },
+  };
+  const saved = saveSettingsAtomic(merged);
+  const resolvedOutputDir = resolveOutputDir(saved);
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      settings_path: USER_SETTINGS_PATH,
+      resolved_output_dir: resolvedOutputDir,
+      settings: saved,
+      blender: detectBlender(saved.blender_exe, true),
+      projects: scanProjects(resolvedOutputDir),
+    },
+  };
+}
+
+function handleApplyPreset(data) {
+  const presetId = typeof data?.preset === 'string' ? data.preset.toLowerCase().trim() : '';
+  const preset = PRESET_MAP.get(presetId);
+  if (!preset) {
+    return { status: 400, body: { ok: false, error: `Preset tidak dikenal: "${presetId}". Pilih low, medium, high, atau ultra.` } };
+  }
+  const current = loadSettings();
+  const applyFeatures = data?.apply_features !== false;
+  const next = {
+    ...current,
+    detail_preset: preset.id,
+    features: applyFeatures
+      ? { ...current.features, ...preset.recommended_features }
+      : { ...current.features },
+  };
+  const saved = saveSettingsAtomic(next);
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      preset: preset.id,
+      settings: saved,
+    },
+  };
+}
+
+function handleResetSettings() {
+  const saved = saveSettingsAtomic(DEFAULT_SETTINGS);
+  const resolvedOutputDir = resolveOutputDir(saved);
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      settings: saved,
+      resolved_output_dir: resolvedOutputDir,
+      blender: detectBlender(saved.blender_exe, true),
+      projects: scanProjects(resolvedOutputDir),
+    },
+  };
+}
+
+function handleProjectPreviewJson(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid atau tidak ditemukan.' } };
+  }
+  const resolved = resolveSafePreviewFile(pDir, data?.file || 'renders/contact_sheet.png');
+  if (!resolved) {
+    return { status: 404, body: { ok: false, error: 'File pratinjau tidak ditemukan atau tidak diizinkan.' } };
+  }
+  const mimeMap = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+  };
+  const mime = mimeMap[resolved.ext] || 'image/png';
+  const b64 = readFileSync(resolved.full).toString('base64');
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      mime,
+      dataUrl: `data:${mime};base64,${b64}`,
+    },
+  };
+}
+
+function handleLaunchProject(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const batPath = path.join(pDir, 'Jalankan Demo.bat');
+  if (!existsSync(batPath)) {
+    return { status: 404, body: { ok: false, error: 'File Jalankan Demo.bat tidak ditemukan di folder proyek.' } };
+  }
+
+  const mode = data?.mode === 'calibrate' ? 'calibrate' : 'run';
+  const args = ['/c', batPath];
+  if (settings.gpu_backend === 'vulkan') {
+    args.push('vulkan');
+  }
+  if (mode === 'calibrate') {
+    args.push('calibrate');
+  } else {
+    args.push(`--speed=${settings.speed}`);
+  }
+
+  try {
+    const child = spawn('cmd.exe', args, {
+      cwd: pDir,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.unref();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        launched: true,
+        project: data.project,
+        mode,
+        speed: settings.speed,
+        gpu_backend: settings.gpu_backend,
+      },
+    };
+  } catch (err) {
+    return { status: 500, body: { ok: false, error: `Gagal menjalankan demo: ${String(err?.message || err)}` } };
+  }
+}
+
+function handleOpenFolder(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  let targetDir = outDir;
+  if (data && typeof data.project === 'string' && data.project.trim()) {
+    const pDir = resolveSafeProjectDir(outDir, data.project);
+    if (!pDir) {
+      return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+    }
+    targetDir = pDir;
+  } else {
+    mkdirSync(targetDir, { recursive: true });
+  }
+
+  try {
+    const child = spawn('explorer.exe', [targetDir], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.unref();
+    return { status: 200, body: { ok: true, opened: targetDir } };
+  } catch (err) {
+    return { status: 500, body: { ok: false, error: `Gagal membuka folder: ${String(err?.message || err)}` } };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Cached ui.html loader (auto-reloads on edit)
+// ---------------------------------------------------------------------------
+let htmlCache = { mtimeMs: -1, html: null };
+
+function loadHTML() {
+  const mtimeMs = statSync(HTML_PATH).mtimeMs;
+  if (htmlCache.html === null || mtimeMs !== htmlCache.mtimeMs) {
+    htmlCache = { mtimeMs, html: readFileSync(HTML_PATH, 'utf8') };
+  }
+  return htmlCache.html;
+}
+
+// ---------------------------------------------------------------------------
+// Dual-Mode Bootstrap: Antigravity SidecarApp OR Standalone Local HTTP Server
+// ---------------------------------------------------------------------------
+const cliArgs = process.argv.slice(2);
+const forceStandalone = cliArgs.includes('--standalone') || process.env.AGY_BLENDER_STUDIO_STANDALONE === '1';
+const openBrowser = cliArgs.includes('--open');
+const strictPort = cliArgs.includes('--strict-port');
+
+function parsePort() {
+  const arg = cliArgs.find((a) => a.startsWith('--port='));
+  const raw = arg ? arg.split('=')[1] : process.env.AGY_BLENDER_STUDIO_PORT;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : 24280;
+}
+
+async function startSidecarMode() {
+  const { SidecarApp, Response } = await import('sidecar_sdk');
+  const app = new SidecarApp();
+
+  const jsonRes = (result) => new Response(JSON.stringify(result.body), {
+    status: result.status,
+    contentType: 'application/json; charset=utf-8',
+  });
+
+  app.page('/', () => new Response(loadHTML(), { contentType: 'text/html; charset=utf-8' }));
+  app.api('/api/overview', () => jsonRes(handleGetOverview()), 'GET');
+  app.api('/api/refresh', () => jsonRes(handleRefresh()), 'POST');
+  app.api('/api/settings', () => jsonRes(handleGetSettings()), 'GET');
+  app.api('/api/settings', (data) => jsonRes(handlePutSettings(data)), 'PUT');
+  app.api('/api/preset', (data) => jsonRes(handleApplyPreset(data)), 'POST');
+  app.api('/api/reset', () => jsonRes(handleResetSettings()), 'POST');
+  app.api('/api/project-preview', (data) => jsonRes(handleProjectPreviewJson(data)), 'POST');
+  app.api('/api/projects/launch', (data) => jsonRes(handleLaunchProject(data)), 'POST');
+  app.api('/api/projects/open-folder', (data) => jsonRes(handleOpenFolder(data)), 'POST');
+
+  app.run();
+}
+
+function readRequestJson(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > 1024 * 1024) {
+        reject(new Error('Body terlalu besar'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      if (!text) return resolve({});
+      try {
+        resolve(JSON.parse(text));
+      } catch {
+        reject(new Error('JSON tidak valid'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function openUrlInBrowser(url) {
+  try {
+    const child = spawn('cmd.exe', ['/c', 'start', '', url], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+  } catch {}
+}
+
+function startStandaloneHttp() {
+  const port = parsePort();
+  const host = '127.0.0.1';
+  const server = http.createServer(async (req, res) => {
+    const u = new URL(req.url || '/', `http://${host}:${port}`);
+    const pathname = u.pathname;
+    const method = (req.method || 'GET').toUpperCase();
+
+    const sendJson = (result) => {
+      const body = JSON.stringify(result.body);
+      res.writeHead(result.status, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(body);
+    };
+
+    try {
+      if (method === 'GET' && pathname === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(loadHTML());
+        return;
+      }
+      if (method === 'GET' && pathname === '/healthz') {
+        return sendJson({
+          status: 200,
+          body: {
+            ok: true,
+            service: 'agy-blender-demo',
+            version: PLUGIN_META.version || '0.6.1',
+            port,
+          },
+        });
+      }
+      if (method === 'GET' && pathname === '/favicon.ico') {
+        const icoPath = path.join(PLUGIN_ROOT, 'assets', 'agy-blender-demo.ico');
+        if (existsSync(icoPath)) {
+          res.writeHead(200, { 'Content-Type': 'image/x-icon', 'Cache-Control': 'public, max-age=86400' });
+          res.end(readFileSync(icoPath));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (method === 'GET' && pathname === '/logo.png') {
+        const pngPath = path.join(PLUGIN_ROOT, 'assets', 'logo.png');
+        if (existsSync(pngPath)) {
+          res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+          res.end(readFileSync(pngPath));
+          return;
+        }
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (method === 'GET' && pathname === '/preload.js') {
+        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+        res.end('/* standalone browser mode */\n');
+        return;
+      }
+      if (method === 'GET' && pathname === '/api/overview') {
+        return sendJson(handleGetOverview());
+      }
+      if (method === 'POST' && pathname === '/api/refresh') {
+        return sendJson(handleRefresh());
+      }
+      if (method === 'GET' && pathname === '/api/settings') {
+        return sendJson(handleGetSettings());
+      }
+      if (method === 'PUT' && pathname === '/api/settings') {
+        return sendJson(handlePutSettings(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/preset') {
+        return sendJson(handleApplyPreset(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/reset') {
+        return sendJson(handleResetSettings());
+      }
+      if (method === 'POST' && pathname === '/api/project-preview') {
+        return sendJson(handleProjectPreviewJson(await readRequestJson(req)));
+      }
+      if (method === 'GET' && pathname === '/api/preview') {
+        const settings = loadSettings();
+        const outDir = resolveOutputDir(settings);
+        const pDir = resolveSafeProjectDir(outDir, u.searchParams.get('project') || '');
+        if (!pDir) return sendJson({ status: 400, body: { ok: false, error: 'Invalid project' } });
+        const resolved = resolveSafePreviewFile(pDir, u.searchParams.get('file') || 'renders/contact_sheet.png');
+        if (!resolved) return sendJson({ status: 404, body: { ok: false, error: 'Preview not found' } });
+        const mimeMap = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
+        res.writeHead(200, { 'Content-Type': mimeMap[resolved.ext] || 'image/png', 'Cache-Control': 'no-cache' });
+        res.end(readFileSync(resolved.full));
+        return;
+      }
+      if (method === 'POST' && pathname === '/api/projects/launch') {
+        return sendJson(handleLaunchProject(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/projects/open-folder') {
+        return sendJson(handleOpenFolder(await readRequestJson(req)));
+      }
+      sendJson({ status: 404, body: { ok: false, error: 'Endpoint tidak ditemukan.' } });
+    } catch (err) {
+      sendJson({ status: 500, body: { ok: false, error: String(err?.message || err) } });
+    }
+  });
+
+  server.on('error', (err) => {
+    if (err && err.code === 'EADDRINUSE' && !strictPort) {
+      const url = `http://${host}:${port}/`;
+      if (openBrowser) {
+        console.log(`[Blender Demo Studio] Sudah aktif di ${url} — membuka browser...`);
+        openUrlInBrowser(url);
+      } else {
+        console.log(`[Blender Demo Studio] Sudah berjalan di ${url}.`);
+      }
+      process.exit(0);
+    }
+    console.error(`[Blender Demo Studio] Gagal memulai server:`, err?.message || err);
+    process.exit(1);
+  });
+
+  server.listen(port, host, () => {
+    const url = `http://${host}:${port}/`;
+    console.log('==============================================================');
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.6.1'} (Standalone Mode)`);
+    console.log(`  URL      : ${url}`);
+    console.log(`  Settings : ${USER_SETTINGS_PATH}`);
+    console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');
+    console.log('==============================================================');
+    if (openBrowser) {
+      openUrlInBrowser(url);
+    }
+  });
+}
+
+(async () => {
+  if (!forceStandalone) {
+    try {
+      await startSidecarMode();
+      return;
+    } catch (err) {
+      const code = err?.code || '';
+      if (code !== 'ERR_MODULE_NOT_FOUND' && !String(err?.message || '').includes('sidecar_sdk')) {
+        console.error('[Blender Demo Studio] Sidecar startup error:', err);
+        process.exit(1);
+      }
+    }
+  }
+  startStandaloneHttp();
+})();

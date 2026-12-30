@@ -1,0 +1,2788 @@
+"""
+blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
+Versi: 0.6.1 — Ultra-Detail Multi-Chapter Engine + Plugin Settings Integration (mendukung 12 hingga 100+ langkah detail!):
+  - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
+  - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
+  - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
+  - Kalibrasi tombol UI (ui_calibration.json + --calibrate crosshair) terverifikasi pixel-akurat (MESH & CURVE).
+  - Auto-framing bounding box + transisi kamera busur terpendek (add_camera_glide & add_focus_phase).
+  - Kursor anti-teleport (velocity-capped ease-out + smooth entry sweep polyline 3D) & hierarki Parent-Child.
+  - Preset Ultra-Detail lengkap: add_intro_clear_scene, Scale (click_each), Slide Assembly (click_each),
+    Mesh Build face-by-face (add_mesh_build_phase), Tube tunggal/jamak, Modifier Ramp, Boolean Cut multi-cutter,
+    Edit Mode (validasi 0-match), Object Transform, Wireframe Inspect, UI Action Click, Studio Stage bertahap
+    (Lantai -> Lampu Key -> Fill -> Rim), Material Apply (auto-select objek ke Properties), & Rendered Studio.
+  - Sistem Bab (Chapter) + HUD anti-overflow + toast + SPACE/RIGHT/UP/DOWN/ESC + audit urutan langkah ketat.
+  - Audit geometri headless lengkap + core.validate_dimensions() JSON + Contact Sheet 4 sudut + Close-up Detail Shot.
+"""
+import ctypes
+from ctypes import wintypes
+import json
+import math
+import os
+import sys
+import time
+
+import bpy
+import bmesh
+import blf
+import gpu
+from gpu_extras.batch import batch_for_shader
+from bpy_extras.view3d_utils import location_3d_to_region_2d
+from mathutils import Vector, Euler, Matrix
+
+try:
+    import numpy as _np
+except Exception:
+    _np = None
+
+CORE_VERSION = "0.6.1"
+
+user32 = ctypes.windll.user32
+
+
+def _enable_dpi_awareness():
+    """Aktifkan Per-Monitor DPI Aware v2 (Win10/11) dengan fallback aman ke SetProcessDPIAware."""
+    try:
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        return
+    except Exception:
+        pass
+    try:
+        user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+
+_enable_dpi_awareness()
+
+VK_ESCAPE = 0x1B
+VK_SPACE = 0x20
+VK_UP = 0x26
+VK_RIGHT = 0x27
+VK_DOWN = 0x28
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+
+
+# Default UI offsets (measured & crosshair-verified at ui_scale=1.0 on Blender 5.3 1920x1080 maximized).
+# Override per PC/theme/version via optional ui_calibration.json in the demo folder.
+DEFAULT_UI_CALIBRATION = {
+    "shading_offsets_from_right": {
+        "WIREFRAME": 96,
+        "SOLID": 76,
+        "MATERIAL": 58,
+        "RENDERED": 38,
+    },
+    # Exact centers from top edge of PROPERTIES NAVIGATION_BAR (28px row pitch) for active Mesh object
+    "props_tab_x": 16,
+    "props_tabs_from_top": {
+        "TOOL": 22,
+        "RENDER": 58,
+        "OUTPUT": 86,
+        "VIEW_LAYER": 114,
+        "SCENE": 142,
+        "WORLD": 198,
+        "COLLECTION": 234,
+        "OBJECT": 270,
+        "MODIFIER": 298,
+        "PARTICLE": 326,
+        "PHYSICS": 354,
+        "CONSTRAINT": 382,
+        "DATA": 410,
+        "MATERIAL": 438,
+    },
+    "props_world_from_top": 198,
+}
+
+
+def get_plugin_settings_path():
+    """Lokasi standar file pengaturan global plugin agy-blender-demo (terpisah agar aman saat update)."""
+    return os.path.join(os.path.expanduser("~"), ".gemini", "config", "agy-blender-demo.settings.json")
+
+
+def load_plugin_settings():
+    """Baca pengaturan plugin agy-blender-demo jika tersedia (tetap 100% portabel bila file tidak ada)."""
+    path = get_plugin_settings_path()
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# CLI options (after "--")
+# ---------------------------------------------------------------------------
+def parse_cli_options(default_speed=1.35):
+    opts = {
+        "speed": float(default_speed),
+        "speed_explicit": False,
+        "auto_quit": False,
+        "shot": None,
+        "no_move_mouse": False,
+        "calibrate": None,
+    }
+    if "--" in sys.argv:
+        args = sys.argv[sys.argv.index("--") + 1:]
+        i = 0
+        while i < len(args):
+            a = args[i]
+            nxt = args[i + 1] if (i + 1) < len(args) else None
+            if a.startswith("--speed="):
+                try:
+                    opts["speed"] = max(0.3, float(a.split("=", 1)[1]))
+                    opts["speed_explicit"] = True
+                except ValueError:
+                    print("[WARN] Nilai --speed tidak valid, memakai default:", opts["speed"], flush=True)
+            elif a == "--speed" and nxt is not None:
+                try:
+                    opts["speed"] = max(0.3, float(nxt))
+                    opts["speed_explicit"] = True
+                except ValueError:
+                    print("[WARN] Nilai --speed tidak valid, memakai default:", opts["speed"], flush=True)
+                i += 1
+            elif a == "--auto-quit":
+                opts["auto_quit"] = True
+            elif a.startswith("--shot="):
+                opts["shot"] = a.split("=", 1)[1]
+            elif a == "--shot" and nxt is not None:
+                opts["shot"] = nxt
+                i += 1
+            elif a == "--no-move-mouse":
+                opts["no_move_mouse"] = True
+            elif a.startswith("--calibrate="):
+                opts["calibrate"] = a.split("=", 1)[1]
+            elif a == "--calibrate" and nxt is not None:
+                opts["calibrate"] = nxt
+                i += 1
+            i += 1
+    return opts
+
+
+def get_ui_scale():
+    """Skala UI efektif Blender (bebas double-scaling HiDPI 4K dan akurat di GUI maupun headless)."""
+    try:
+        prefs = bpy.context.preferences
+        sys_p = prefs.system
+        view_p = prefs.view
+        # Di mode GUI, system.ui_scale sudah mencakup (dpi/72) * view.ui_scale * pixel_size!
+        sys_ui = float(getattr(sys_p, "ui_scale", 0.0))
+        if sys_ui > 0.05:
+            return max(0.5, sys_ui)
+        # Di mode headless (--background), system.ui_scale == 0.0 -> hitung manual
+        dpi = float(getattr(sys_p, "dpi", 72.0)) or 72.0
+        v_scale = float(getattr(view_p, "ui_scale", 1.0)) or 1.0
+        px = float(getattr(sys_p, "pixel_size", 1.0)) or 1.0
+        return max(0.5, (dpi / 72.0) * v_scale * px)
+    except Exception:
+        return 1.0
+
+
+def load_ui_calibration(script_dir=None):
+    cal = json.loads(json.dumps(DEFAULT_UI_CALIBRATION))
+    if script_dir:
+        path = os.path.join(script_dir, "ui_calibration.json")
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    user_cal = json.load(fh)
+                for k, v in user_cal.items():
+                    if isinstance(v, dict) and isinstance(cal.get(k), dict):
+                        cal[k].update(v)
+                    else:
+                        cal[k] = v
+                print("[UI] Loaded calibration override:", path, flush=True)
+            except Exception as exc:
+                print("[WARN] Failed to load ui_calibration.json:", exc, flush=True)
+    return cal
+
+
+# ---------------------------------------------------------------------------
+# Safe Blender 5.x / 6.0 scene, instancing & performance helpers
+# ---------------------------------------------------------------------------
+def ensure_nodes(datablock):
+    """Ambil/aktifkan node_tree tanpa memicu deprecation warning Material.use_nodes."""
+    nt = getattr(datablock, "node_tree", None)
+    if nt is None and hasattr(datablock, "use_nodes"):
+        try:
+            datablock.use_nodes = True
+            nt = datablock.node_tree
+        except Exception:
+            pass
+    return nt
+
+
+def ensure_collection(name="Model_Utama"):
+    col = bpy.data.collections.get(name)
+    if col is None:
+        col = bpy.data.collections.new(name)
+        bpy.context.scene.collection.children.link(col)
+    return col
+
+
+def link_to_col(obj, col):
+    for c in list(obj.users_collection):
+        c.objects.unlink(obj)
+    col.objects.link(obj)
+
+
+def set_smooth(obj):
+    mesh = obj.data
+    if hasattr(mesh, "polygons"):
+        for p in mesh.polygons:
+            p.use_smooth = True
+
+
+def assign_material(targets, mat, replace=False):
+    """Terapkan material secara idempoten (aman untuk objek instanced berbagi mesh data)."""
+    for o in _iter_target_objects(targets):
+        if o.name not in bpy.data.objects or not hasattr(o.data, "materials"):
+            continue
+        if replace:
+            o.data.materials.clear()
+        if mat.name not in [m.name for m in o.data.materials if m is not None]:
+            o.data.materials.append(mat)
+
+
+def instance_object(src_obj, name, location=(0.0, 0.0, 0.0), rotation_euler=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0), col=None):
+    """Buat instance ringan berbagi data mesh/curve yang sama (optimal untuk banyak baut/jeruji/part berulang)."""
+    inst = bpy.data.objects.new(name, src_obj.data)
+    inst.location = Vector(location)
+    inst.rotation_euler = Euler(rotation_euler, "XYZ")
+    inst.scale = Vector(scale)
+    target_col = col or (src_obj.users_collection[0] if src_obj.users_collection else bpy.context.scene.collection)
+    target_col.objects.link(inst)
+    return inst
+
+
+def _iter_target_objects(targets):
+    if callable(targets):
+        targets = targets()
+    if targets is None:
+        return []
+    if isinstance(targets, bpy.types.Collection):
+        return list(targets.all_objects)
+    if isinstance(targets, bpy.types.Object):
+        return [targets]
+    out = []
+    for item in targets:
+        if callable(item):
+            out.extend(_iter_target_objects(item()))
+        elif isinstance(item, bpy.types.Collection):
+            out.extend(item.all_objects)
+        elif isinstance(item, bpy.types.Object):
+            out.append(item)
+        elif isinstance(item, (list, tuple, set)):
+            out.extend(_iter_target_objects(item))
+    return out
+
+
+_SAVED_SUBSURF_LEVELS = {}
+
+
+def set_subsurf_preview_mode(targets, preview=True, preview_levels=1):
+    """Turunkan sementara level viewport Subsurf saat animasi agar halus di GPU lama, lalu pulihkan saat Rendered."""
+    global _SAVED_SUBSURF_LEVELS
+    for obj in _iter_target_objects(targets):
+        if obj.name not in bpy.data.objects:
+            continue
+        for mod in obj.modifiers:
+            if mod.type == "SUBSURF":
+                key = (obj.name, mod.name)
+                if preview:
+                    if key not in _SAVED_SUBSURF_LEVELS:
+                        _SAVED_SUBSURF_LEVELS[key] = mod.levels
+                    mod.levels = min(mod.levels, int(preview_levels))
+                else:
+                    if key in _SAVED_SUBSURF_LEVELS:
+                        mod.levels = _SAVED_SUBSURF_LEVELS.pop(key)
+
+
+def restore_all_subsurf_levels():
+    """Pulihkan semua modifier Subsurf yang sempat diturunkan (dipanggil otomatis saat stop/ESC)."""
+    global _SAVED_SUBSURF_LEVELS
+    for (obj_name, mod_name), orig_lvl in list(_SAVED_SUBSURF_LEVELS.items()):
+        obj = bpy.data.objects.get(obj_name)
+        if obj:
+            mod = obj.modifiers.get(mod_name)
+            if mod:
+                mod.levels = orig_lvl
+    _SAVED_SUBSURF_LEVELS.clear()
+
+
+def cleanup_temp_demo_modifiers():
+    """Bersihkan modifier sementara DemoBuild bila demo dihentikan mendadak di tengah jalan (ESC)."""
+    cleaned = False
+    for obj in bpy.data.objects:
+        mod = obj.modifiers.get("DemoBuild")
+        if mod is not None:
+            obj.modifiers.remove(mod)
+            cleaned = True
+    if cleaned:
+        try:
+            bpy.context.scene.frame_set(1)
+        except Exception:
+            pass
+
+
+def compute_bounds(targets, include_hidden=False):
+    """Hitung world-space bounding box dari Collection / Object / list / callable."""
+    objs = _iter_target_objects(targets)
+    bpy.context.view_layer.update()
+    pts = []
+    for o in objs:
+        if o.name not in bpy.data.objects or o.type not in ("MESH", "CURVE", "SURFACE", "FONT"):
+            continue
+        if not include_hidden and o.hide_viewport:
+            continue
+        if hasattr(o, "bound_box") and o.bound_box:
+            mw = o.matrix_world
+            for corner in o.bound_box:
+                pts.append(mw @ Vector(corner))
+    if not pts:
+        zero = Vector((0.0, 0.0, 0.0))
+        return {"min": zero, "max": zero, "center": zero, "size": zero, "radius": 0.5}
+    min_v = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    max_v = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    center = (min_v + max_v) * 0.5
+    size = max_v - min_v
+    radius = max(0.02, size.length * 0.5)
+    return {"min": min_v, "max": max_v, "center": center, "size": size, "radius": radius}
+
+
+def recommended_orbit_distance(radius, margin=1.55, fov_deg=44.0):
+    half_fov = math.radians(max(12.0, fov_deg * 0.5))
+    return max(0.18, (radius * margin) / math.tan(half_fov))
+
+
+_FRONT_AXIS_YAW_DEG = {
+    "-Y": 0.0,
+    "+Y": 180.0,
+    "+X": 90.0,
+    "-X": 270.0,
+}
+
+
+def front_axis_yaw_deg(front_axis="-Y"):
+    """Sudut yaw dasar (derajat) agar kamera memandang tepat ke depan model sesuai front_axis."""
+    return _FRONT_AXIS_YAW_DEG.get(str(front_axis).strip().upper(), 0.0)
+
+
+def front_yaw_deg(front_axis="-Y", offset_deg=36.0):
+    """Sudut yaw Depan 3/4 siap pakai untuk set_view_orbit() (contoh: '-Y' -> 36°, '+Y' -> 144°)."""
+    key = str(front_axis).strip().upper()
+    if key == "+Y":
+        return (180.0 - float(offset_deg)) % 360.0
+    return (front_axis_yaw_deg(key) + float(offset_deg)) % 360.0
+
+
+def _rotate_vec_for_front_axis(vec, front_axis="-Y"):
+    """Putar vektor arah lokal (konvensi baku depan = -Y) agar selaras dengan front_axis model."""
+    yaw = math.radians(front_axis_yaw_deg(front_axis))
+    if abs(yaw) < 1e-6:
+        return Vector(vec)
+    return Euler((0.0, 0.0, yaw), "XYZ").to_matrix() @ Vector(vec)
+
+
+def shortest_yaw_target(y0, y1):
+    """Hitung sudut yaw tujuan terdekat dari y0 ke y1 (mencegah kamera berputar balik >180°)."""
+    delta = (float(y1) - float(y0) + 180.0) % 360.0 - 180.0
+    return float(y0) + delta
+
+
+# ---------------------------------------------------------------------------
+# Edit Mode helpers (bright orange highlights, auto-restore modifiers)
+# ---------------------------------------------------------------------------
+_HIDDEN_EDIT_MODS = []
+
+
+def select_only(objs):
+    exit_edit_mode()
+    bpy.ops.object.select_all(action="DESELECT")
+    valid = [
+        o for o in objs
+        if o and o.name in bpy.data.objects and not o.hide_viewport and not o.hide_get()
+    ]
+    for o in valid:
+        try:
+            o.select_set(True)
+        except RuntimeError:
+            pass
+    if valid:
+        bpy.context.view_layer.objects.active = valid[0]
+
+
+def enter_edit_mode(obj, select_mode="EDGE", select_all=False, clean_modifiers=True):
+    """Masuk Edit Mode sungguhan. Otomatis tampilkan objek & sembunyikan sementara Solidify/Bevel agar edge oranye tajam."""
+    global _HIDDEN_EDIT_MODS
+    if not obj or obj.name not in bpy.data.objects or obj.type != "MESH":
+        return False
+    obj.hide_viewport = False
+    obj.hide_render = False
+    select_only([obj])
+    if clean_modifiers:
+        for mod in obj.modifiers:
+            if mod.show_in_editmode:
+                _HIDDEN_EDIT_MODS.append((obj.name, mod.name))
+                mod.show_in_editmode = False
+    bpy.ops.object.mode_set(mode="EDIT")
+    mode_map = {
+        "VERT": (True, False, False),
+        "EDGE": (False, True, False),
+        "FACE": (False, False, True),
+    }
+    bpy.context.tool_settings.mesh_select_mode = mode_map.get(select_mode.upper(), (False, True, False))
+    bpy.ops.mesh.select_all(action="SELECT" if select_all else "DESELECT")
+    return True
+
+
+def select_edges_where(obj, predicate):
+    if bpy.context.mode != "EDIT_MESH" or obj.type != "MESH":
+        return 0
+    bm = bmesh.from_edit_mesh(obj.data)
+    bm.edges.ensure_lookup_table()
+    count = 0
+    for e in bm.edges:
+        hit = bool(predicate(e, bm.verts))
+        e.select_set(hit)
+        if hit:
+            count += 1
+    bm.select_flush_mode()
+    bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=False)
+    obj.update_tag()
+    return count
+
+
+def select_verts_where(obj, predicate):
+    if bpy.context.mode != "EDIT_MESH" or obj.type != "MESH":
+        return 0
+    bm = bmesh.from_edit_mesh(obj.data)
+    bm.verts.ensure_lookup_table()
+    count = 0
+    for v in bm.verts:
+        hit = bool(predicate(v))
+        v.select_set(hit)
+        if hit:
+            count += 1
+    bm.select_flush_mode()
+    bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=False)
+    obj.update_tag()
+    return count
+
+
+def select_faces_where(obj, predicate):
+    if bpy.context.mode != "EDIT_MESH" or obj.type != "MESH":
+        return 0
+    bm = bmesh.from_edit_mesh(obj.data)
+    bm.faces.ensure_lookup_table()
+    count = 0
+    for f in bm.faces:
+        hit = bool(predicate(f))
+        f.select_set(hit)
+        if hit:
+            count += 1
+    bm.select_flush_mode()
+    bmesh.update_edit_mesh(obj.data, loop_triangles=True, destructive=False)
+    obj.update_tag()
+    return count
+
+
+def exit_edit_mode():
+    global _HIDDEN_EDIT_MODS
+    if bpy.context.mode != "OBJECT":
+        try:
+            bpy.ops.object.mode_set(mode="OBJECT")
+        except Exception:
+            pass
+    if _HIDDEN_EDIT_MODS:
+        for obj_name, mod_name in _HIDDEN_EDIT_MODS:
+            obj = bpy.data.objects.get(obj_name)
+            if obj:
+                mod = obj.modifiers.get(mod_name)
+                if mod:
+                    mod.show_in_editmode = True
+        _HIDDEN_EDIT_MODS = []
+
+
+# ---------------------------------------------------------------------------
+# Auto-Studio, Hardened Headless Geometry Audit & 4-Angle Contact Sheet
+# ---------------------------------------------------------------------------
+def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front_axis="-Y"):
+    """Pasang studio secara bertahap ('floor', 'key', 'fill', 'rim', 'camera') atau sekaligus ('all')."""
+    b = compute_bounds(col_model, include_hidden=False)
+    if b["size"].length < 1e-6:
+        b = compute_bounds(col_model, include_hidden=True)
+    center = b["center"]
+    r = max(0.25, b["radius"])
+    st = str(stage).lower()
+    created = []
+
+    if st in ("all", "floor"):
+        floor_name = "Lantai_Studio"
+        floor_obj = bpy.data.objects.get(floor_name)
+        if floor_obj is None:
+            bm = bmesh.new()
+            bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=max(4.0, r * 12.0))
+            mesh = bpy.data.meshes.new(floor_name + "_Mesh")
+            bm.to_mesh(mesh)
+            bm.free()
+            floor_obj = bpy.data.objects.new(floor_name, mesh)
+            link_to_col(floor_obj, col_studio)
+        floor_obj.location = (center.x, center.y, 0.0)
+        if mat_floor is not None:
+            assign_material([floor_obj], mat_floor, replace=True)
+        created.append(floor_obj)
+
+        world = bpy.context.scene.world
+        if world is None:
+            world = bpy.data.worlds.new("World")
+            bpy.context.scene.world = world
+        nt = ensure_nodes(world)
+        bg = nt.nodes.get("Background")
+        if bg:
+            bg.inputs["Color"].default_value = (0.19, 0.21, 0.24, 1.0)
+            bg.inputs["Strength"].default_value = 0.85
+
+    def _area(name, rel_pos, base_energy, size_mult, color):
+        old = bpy.data.objects.get(name)
+        if old:
+            bpy.data.objects.remove(old, do_unlink=True)
+        ld = bpy.data.lights.new(name, type="AREA")
+        ld.energy = base_energy * (r * r * 2.2)
+        ld.size = r * size_mult
+        ld.color = color
+        lo = bpy.data.objects.new(name, ld)
+        rot_pos = _rotate_vec_for_front_axis(rel_pos, front_axis)
+        lo.location = center + rot_pos * r
+        lo.visible_camera = False
+        lo.rotation_euler = (center - lo.location).to_track_quat("-Z", "Y").to_euler()
+        link_to_col(lo, col_studio)
+        return lo
+
+    if st in ("all", "key"):
+        created.append(_area("Lampu_Key", (2.6, -2.8, 2.8), 145.0, 2.1, (1.0, 0.96, 0.91)))
+    if st in ("all", "fill"):
+        created.append(_area("Lampu_Fill", (-3.0, -1.7, 1.8), 58.0, 2.6, (0.86, 0.92, 1.0)))
+    if st in ("all", "rim"):
+        created.append(_area("Lampu_Rim", (-0.8, 3.2, 2.5), 95.0, 1.9, (0.95, 0.98, 1.0)))
+
+    if st in ("all", "camera"):
+        cam_name = "Kamera_Utama"
+        cam_obj = bpy.data.objects.get(cam_name)
+        if cam_obj is None:
+            cam_data = bpy.data.cameras.new(cam_name)
+            cam_data.lens = 50.0
+            cam_data.clip_start = max(0.005, r * 0.01)
+            cam_data.clip_end = max(100.0, r * 60.0)
+            cam_obj = bpy.data.objects.new(cam_name, cam_data)
+            link_to_col(cam_obj, col_studio)
+        dist = recommended_orbit_distance(r, margin=1.50, fov_deg=39.6)
+        cam_dir = _rotate_vec_for_front_axis((0.62, -0.70, 0.36), front_axis).normalized()
+        cam_obj.location = center + cam_dir * dist
+        cam_obj.rotation_euler = (center - cam_obj.location).to_track_quat("-Z", "Y").to_euler()
+        bpy.context.scene.camera = cam_obj
+        created.append(cam_obj)
+
+    return created, b
+
+
+def setup_auto_studio(col_model, col_studio, mat_floor=None, front_axis="-Y"):
+    """Skalakan lantai, 3 lampu AREA (visible_camera=False) sesuai front_axis, dan kamera hero otomatis (idempoten)."""
+    created, b = setup_studio_stage(col_model, col_studio, stage="all", mat_floor=mat_floor, front_axis=front_axis)
+    floor_obj = bpy.data.objects.get("Lantai_Studio")
+    cam_obj = bpy.data.objects.get("Kamera_Utama")
+    return floor_obj, cam_obj, b
+
+
+def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
+    """Audit matematika lengkap di mode headless (cutter-safe, cek NaN/Inf, grounding, material, normal, bevel scale)."""
+    # Abaikan objek helper/cutter tersembunyi (hide_render & hide_viewport)
+    objs = [
+        o for o in _iter_target_objects(targets)
+        if o.name in bpy.data.objects
+        and o.type in ("MESH", "CURVE")
+        and not (o.hide_render and o.hide_viewport)
+    ]
+    bounds = compute_bounds(objs, include_hidden=False)
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+
+    total_verts = 0
+    total_polys = 0
+    unique_data = set()
+    empty_objs = []
+    no_material = []
+    inverted_normals = []
+    nan_objs = []
+    bad_scale_objs = []
+    bevel_nonuniform = []
+    duplicate_pairs = []
+    sig_map = {}
+
+    for o in objs:
+        unique_data.add(o.data.as_pointer())
+        # Cek duplikat bertumpuk persis (center + size identik dalam 1mm)
+        ob = compute_bounds([o], include_hidden=False)
+        sig = (
+            round(ob["center"].x, 3), round(ob["center"].y, 3), round(ob["center"].z, 3),
+            round(ob["size"].x, 3), round(ob["size"].y, 3), round(ob["size"].z, 3),
+        )
+        if ob["size"].length > 1e-4:
+            if sig in sig_map:
+                duplicate_pairs.append(f"{sig_map[sig]} == {o.name}")
+            else:
+                sig_map[sig] = o.name
+        if len(o.data.materials) == 0:
+            no_material.append(o.name)
+        sx, sy, sz = abs(o.scale.x), abs(o.scale.y), abs(o.scale.z)
+        if min(sx, sy, sz) < 1e-5 or any(s < 0 for s in o.scale):
+            bad_scale_objs.append(o.name)
+        elif any(m.type == "BEVEL" for m in o.modifiers):
+            if max(sx, sy, sz) / max(1e-6, min(sx, sy, sz)) > 1.25:
+                bevel_nonuniform.append(o.name)
+
+        ev = o.evaluated_get(depsgraph)
+        me = None
+        try:
+            me = ev.to_mesh()
+            nv = len(me.vertices)
+            np_ = len(me.polygons)
+            total_verts += nv
+            total_polys += np_
+            if nv == 0 or np_ == 0:
+                empty_objs.append(o.name)
+            else:
+                if any(not (math.isfinite(v.co.x) and math.isfinite(v.co.y) and math.isfinite(v.co.z)) for v in me.vertices):
+                    nan_objs.append(o.name)
+                elif 4 <= np_ <= 20000:
+                    bm = bmesh.new()
+                    bm.from_mesh(me)
+                    if len(bm.edges) > 0 and all(e.is_manifold for e in bm.edges):
+                        vol = bm.calc_volume(signed=True)
+                        if vol < -1e-7:
+                            inverted_normals.append(o.name)
+                    bm.free()
+        finally:
+            if me is not None:
+                ev.to_mesh_clear()
+
+    min_z = bounds["min"].z
+    grounded_ok = abs(min_z) <= ground_tol
+    warnings = []
+    if not objs:
+        warnings.append("Tidak ada objek tampak untuk diaudit.")
+    if not grounded_ok:
+        warnings.append(f"Grounding meleset: min_z={min_z:.4f}m (target 0.000 ± {ground_tol}m)")
+    if nan_objs:
+        warnings.append(f"Koordinat NaN/Inf ({len(nan_objs)}): {nan_objs[:6]}")
+    if empty_objs:
+        warnings.append(f"Mesh kosong ({len(empty_objs)}): {empty_objs[:6]}")
+    if bad_scale_objs:
+        warnings.append(f"Scale nol/negatif ({len(bad_scale_objs)}): {bad_scale_objs[:6]}")
+    if no_material:
+        warnings.append(f"Tanpa material ({len(no_material)}): {no_material[:6]}")
+    if inverted_normals:
+        warnings.append(f"Normal terbalik ({len(inverted_normals)}): {inverted_normals[:6]}")
+    if bevel_nonuniform:
+        warnings.append(f"Scale non-uniform pada Bevel ({len(bevel_nonuniform)}): {bevel_nonuniform[:6]}")
+    if duplicate_pairs:
+        warnings.append(f"Objek duplikat bertumpuk persis ({len(duplicate_pairs)}): {duplicate_pairs[:6]}")
+    if total_polys > max_poly_warn:
+        warnings.append(f"Poligon cukup berat: {total_polys:,} faces (> {max_poly_warn:,})")
+
+    report = {
+        "passed": len(warnings) == 0,
+        "object_count": len(objs),
+        "unique_meshes": len(unique_data),
+        "total_verts": total_verts,
+        "total_polys": total_polys,
+        "min_z": min_z,
+        "size": (round(bounds["size"].x, 4), round(bounds["size"].y, 4), round(bounds["size"].z, 4)),
+        "warnings": warnings,
+    }
+    status = "PASS" if report["passed"] else "WARN"
+    print(
+        f"[AUDIT] {status} | objs={report['object_count']} (unique={report['unique_meshes']}) "
+        f"verts={total_verts:,} polys={total_polys:,} min_z={min_z:.4f}m size={report['size']}",
+        flush=True,
+    )
+    for w in warnings:
+        print(f"[AUDIT]   ! {w}", flush=True)
+    return report
+
+
+def validate_dimensions(specs, out_json_path=None, meta=None):
+    """Validasi daftar dimensi terukur terhadap target & toleransi (meter) lalu simpan laporan JSON opsional.
+    specs: dict[name] -> {"measured": float, "target": float, "tol": float}
+    """
+    checks = {}
+    all_pass = True
+    for k, rec in specs.items():
+        meas = float(rec["measured"])
+        tgt = float(rec["target"])
+        tol = float(rec.get("tol", 0.005))
+        err = abs(meas - tgt)
+        ok = err <= tol
+        if not ok:
+            all_pass = False
+        checks[k] = {
+            "measured": round(meas, 4),
+            "target": round(tgt, 4),
+            "tol": tol,
+            "error_mm": round(err * 1000.0, 2),
+            "pass": ok,
+        }
+    summary = {"all_dimensions_pass": all_pass, "dimensions": checks}
+    if meta:
+        summary.update(meta)
+    parts_txt = " ".join(f"{k}={v['measured']}m" for k, v in list(checks.items())[:6])
+    print(f"[DIM_CHECK] {'PASS' if all_pass else 'WARN'} | {parts_txt}", flush=True)
+    for k, v in checks.items():
+        if not v["pass"]:
+            print(f"[DIM_CHECK]   ! {k}: measured={v['measured']} target={v['target']} (err={v['error_mm']}mm)", flush=True)
+    if out_json_path:
+        parent = os.path.dirname(out_json_path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(out_json_path, "w", encoding="utf-8") as fh:
+            json.dump(summary, fh, indent=2)
+        print("[DIM_CHECK] Report saved:", out_json_path, flush=True)
+    return summary
+
+
+def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine="BLENDER_EEVEE", front_axis="-Y", margin=1.45):
+    """Render 4 sudut (Depan 3/4, Belakang 3/4, Samping, Atas 3/4) sesuai front_axis menjadi 1 grid 2x2 tanpa PIL."""
+    sc = bpy.context.scene
+    cam = sc.camera
+    if cam is None:
+        raise RuntimeError("Tidak ada scene.camera — panggil setup_auto_studio() terlebih dahulu.")
+
+    orig_loc = cam.location.copy()
+    orig_rot = cam.rotation_euler.copy()
+    orig_rx, orig_ry, orig_pct = sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage
+
+    b = compute_bounds(targets, include_hidden=False)
+    if b["size"].length < 1e-6:
+        b = compute_bounds(targets, include_hidden=True)
+    center = b["center"]
+    dist = recommended_orbit_distance(b["radius"], margin=margin, fov_deg=39.6)
+
+    raw_views = [
+        ("front34", (-0.65, -0.72, 0.28) if str(front_axis).upper() == "+Y" else (0.62, -0.70, 0.36), 1.00),
+        ("back34", (0.65, 0.72, 0.28) if str(front_axis).upper() == "+Y" else (-0.62, 0.70, 0.36), 1.00),
+        ("side", (1.00, 0.00, 0.10), 1.05),
+        ("top34", (-0.48, -0.56, 0.68) if str(front_axis).upper() == "+Y" else (0.42, -0.58, 0.72), 1.08),
+    ]
+    views = [(tag, _rotate_vec_for_front_axis(vec, front_axis).normalized(), dm) for tag, vec, dm in raw_views]
+
+    sc.render.engine = engine
+    sc.render.resolution_x = tile_size[0]
+    sc.render.resolution_y = tile_size[1]
+    sc.render.resolution_percentage = 100
+    sc.render.image_settings.file_format = "PNG"
+
+    base = os.path.splitext(out_path)[0]
+    tile_paths = []
+    try:
+        for tag, vec, dmult in views:
+            cam.location = center + vec * (dist * dmult)
+            cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
+            tp = f"{base}__tile_{tag}.png"
+            sc.render.filepath = tp
+            bpy.ops.render.render(write_still=True)
+            tile_paths.append(tp)
+
+        tw, th = tile_size
+        gw, gh = tw * 2, th * 2
+        grid_img = bpy.data.images.new("__ContactSheet__", width=gw, height=gh, alpha=False)
+
+        if _np is not None:
+            canvas = _np.zeros((gh, gw, 4), dtype=_np.float32)
+            canvas[:, :, 3] = 1.0
+            slots = [(th, 0), (th, tw), (0, 0), (0, tw)]
+            for tp, (y0, x0) in zip(tile_paths, slots):
+                im = bpy.data.images.load(tp)
+                buf = _np.empty(tw * th * 4, dtype=_np.float32)
+                im.pixels.foreach_get(buf)
+                canvas[y0:y0 + th, x0:x0 + tw, :] = buf.reshape((th, tw, 4))
+                bpy.data.images.remove(im)
+            canvas[th - 1:th + 1, :, :3] = 0.14
+            canvas[:, tw - 1:tw + 1, :3] = 0.14
+            grid_img.pixels.foreach_set(canvas.ravel())
+        else:
+            out_px = [0.0, 0.0, 0.0, 1.0] * (gw * gh)
+            slots = [(th, 0), (th, tw), (0, 0), (0, tw)]
+            for tp, (y0, x0) in zip(tile_paths, slots):
+                im = bpy.data.images.load(tp)
+                src = list(im.pixels)
+                for row in range(th):
+                    src_i = row * tw * 4
+                    dst_i = ((y0 + row) * gw + x0) * 4
+                    out_px[dst_i:dst_i + tw * 4] = src[src_i:src_i + tw * 4]
+                bpy.data.images.remove(im)
+            grid_img.pixels.foreach_set(out_px)
+
+        grid_img.filepath_raw = out_path
+        grid_img.file_format = "PNG"
+        grid_img.save()
+        bpy.data.images.remove(grid_img)
+    finally:
+        cam.location = orig_loc
+        cam.rotation_euler = orig_rot
+        sc.render.resolution_x = orig_rx
+        sc.render.resolution_y = orig_ry
+        sc.render.resolution_percentage = orig_pct
+        for tp in tile_paths:
+            try:
+                os.remove(tp)
+            except OSError:
+                pass
+    print("[CONTACT_SHEET] Saved:", out_path, flush=True)
+    return out_path
+
+
+def render_detail_shot(targets, out_path, view_dir=(0.62, -0.70, 0.36), margin=1.40, res=(800, 600), engine="BLENDER_EEVEE"):
+    """Render close-up headless untuk memeriksa sub-rakitan kecil pada model kompleks (pulihkan kamera otomatis)."""
+    sc = bpy.context.scene
+    cam = sc.camera
+    if cam is None:
+        raise RuntimeError("Tidak ada scene.camera — panggil setup_auto_studio() terlebih dahulu.")
+    orig_loc = cam.location.copy()
+    orig_rot = cam.rotation_euler.copy()
+    orig_rx, orig_ry, orig_pct = sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage
+    try:
+        b = compute_bounds(targets, include_hidden=False)
+        if b["size"].length < 1e-6:
+            b = compute_bounds(targets, include_hidden=True)
+        center = b["center"]
+        dist = recommended_orbit_distance(b["radius"], margin=margin, fov_deg=39.6)
+        cam.location = center + Vector(view_dir).normalized() * dist
+        cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
+        sc.render.engine = engine
+        sc.render.resolution_x = res[0]
+        sc.render.resolution_y = res[1]
+        sc.render.resolution_percentage = 100
+        sc.render.image_settings.file_format = "PNG"
+        sc.render.filepath = out_path
+        bpy.ops.render.render(write_still=True)
+    finally:
+        cam.location = orig_loc
+        cam.rotation_euler = orig_rot
+        sc.render.resolution_x = orig_rx
+        sc.render.resolution_y = orig_ry
+        sc.render.resolution_percentage = orig_pct
+    print("[DETAIL_SHOT] Saved:", out_path, flush=True)
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# Easing helpers
+# ---------------------------------------------------------------------------
+def ease_in_out(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def ease_out_back(t):
+    t = max(0.0, min(1.0, t))
+    c1 = 1.70158
+    c3 = c1 + 1.0
+    return 1.0 + c3 * ((t - 1.0) ** 3) + c1 * ((t - 1.0) ** 2)
+
+
+def ease_out_cubic(t):
+    t = max(0.0, min(1.0, t))
+    return 1.0 - (1.0 - t) ** 3
+
+
+def stagger_t(t, index, count, stagger=0.0):
+    """Hitung progress lokal item ke-`index` dari `count` item dengan efek berurutan (stagger)."""
+    if count <= 1 or stagger <= 0.0:
+        return max(0.0, min(1.0, t))
+    span = max(0.15, 1.0 - min(0.75, stagger * (count - 1)))
+    step = (1.0 - span) / max(1, count - 1)
+    start = index * step
+    return max(0.0, min(1.0, (t - start) / span))
+
+
+def _sample_polyline(pts, t):
+    """Interpolasi titik 3D mulus sepanjang polyline 2, 3, atau lebih waypoint (untuk sweep kontur Edit Mode/Bevel)."""
+    if not pts:
+        return Vector((0.0, 0.0, 0.0))
+    if len(pts) == 1:
+        return Vector(pts[0])
+    t = max(0.0, min(1.0, float(t)))
+    vecs = [Vector(p) for p in pts]
+    seg_lens = [(vecs[i + 1] - vecs[i]).length for i in range(len(vecs) - 1)]
+    total = sum(seg_lens)
+    if total < 1e-6:
+        return vecs[0]
+    target_d = t * total
+    acc = 0.0
+    for i, ln in enumerate(seg_lens):
+        if acc + ln >= target_d or i == len(seg_lens) - 1:
+            local_t = (target_d - acc) / max(1e-6, ln)
+            return vecs[i].lerp(vecs[i + 1], max(0.0, min(1.0, local_t)))
+        acc += ln
+    return vecs[-1]
+
+
+# ---------------------------------------------------------------------------
+# Win32 cursor, multi-monitor client origin & playback key helpers
+# ---------------------------------------------------------------------------
+_BLENDER_HWND = None
+
+
+def get_screen_size():
+    return user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+
+
+def get_cursor_pos():
+    pt = wintypes.POINT()
+    user32.GetCursorPos(ctypes.byref(pt))
+    return pt.x, pt.y
+
+
+def set_cursor_pos(x, y):
+    user32.SetCursorPos(int(round(x)), int(round(y)))
+
+
+def key_down(vk):
+    return bool(user32.GetAsyncKeyState(vk) & 0x8000)
+
+
+def esc_pressed():
+    return key_down(VK_ESCAPE)
+
+
+def find_blender_hwnd():
+    """Cari HWND utama milik proses Blender ini sendiri (PID-exact + GHOST_WindowClass, anti salah jendela!)."""
+    global _BLENDER_HWND
+    if _BLENDER_HWND and user32.IsWindow(_BLENDER_HWND) and user32.IsWindowVisible(_BLENDER_HWND):
+        return _BLENDER_HWND
+    my_pid = os.getpid()
+    exact_ghost = []
+    exact_pid = []
+    fallback_title = []
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def cb(hwnd, _):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        cls_buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, cls_buf, 64)
+        if pid.value == my_pid:
+            if cls_buf.value == "GHOST_WindowClass":
+                exact_ghost.append(hwnd)
+            else:
+                exact_pid.append(hwnd)
+            return True
+        if cls_buf.value == "GHOST_WindowClass":
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length > 0:
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                if "Blender" in buf.value:
+                    fallback_title.append(hwnd)
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    picked = exact_ghost or exact_pid or fallback_title
+    if picked:
+        _BLENDER_HWND = picked[0]
+    return _BLENDER_HWND
+
+
+def get_blender_client_origin():
+    """Ambil titik kiri-atas area client jendela Blender pada layar virtual (multi-monitor & taskbar safe)."""
+    hwnd = _BLENDER_HWND or find_blender_hwnd()
+    if not hwnd:
+        return None
+    pt = wintypes.POINT(0, 0)
+    rect = wintypes.RECT()
+    if user32.ClientToScreen(hwnd, ctypes.byref(pt)) and user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        cw = rect.right - rect.left
+        ch = rect.bottom - rect.top
+        if cw > 100 and ch > 100:
+            return pt.x, pt.y, cw, ch
+    return None
+
+
+def is_blender_foreground():
+    hwnd = _BLENDER_HWND or find_blender_hwnd()
+    if not hwnd:
+        return True
+    return user32.GetForegroundWindow() == hwnd
+
+
+def maximize_blender_window():
+    hwnd = find_blender_hwnd()
+    if hwnd:
+        user32.ShowWindow(hwnd, 3)  # SW_MAXIMIZE
+        user32.SetForegroundWindow(hwnd)
+        return True
+    return False
+
+
+def dismiss_splash(move_mouse=True):
+    """Tutup splash screen Blender dengan klik kiri di margin kosong kiri-atas viewport (tanpa ESC)."""
+    if not move_mouse:
+        return
+    win, _, region, _ = find_view3d_context()
+    if win and region and region.width > 200 and region.height > 200:
+        sx, sy = region_to_screen(win, region, 85, region.height - 140)
+    else:
+        sx, sy = 140, 180
+    set_cursor_pos(sx, sy)
+    user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    time.sleep(0.03)
+    user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+
+
+# ---------------------------------------------------------------------------
+# Exact Blender 3D / UI -> Windows Screen coordinate mapping (Multi-monitor safe!)
+# ---------------------------------------------------------------------------
+def find_view3d_context():
+    wm = bpy.context.window_manager
+    if not wm.windows:
+        return None, None, None, None
+    win = wm.windows[0]
+    for area in win.screen.areas:
+        if area.type == "VIEW_3D":
+            win_region = None
+            hdr_region = None
+            for r in area.regions:
+                if r.type == "WINDOW":
+                    win_region = r
+                elif r.type == "HEADER":
+                    hdr_region = r
+            return win, area, win_region, hdr_region
+    return win, None, None, None
+
+
+def find_properties_area():
+    wm = bpy.context.window_manager
+    if not wm.windows:
+        return None, None, None
+    win = wm.windows[0]
+    for area in win.screen.areas:
+        if area.type == "PROPERTIES":
+            nav = None
+            for r in area.regions:
+                if r.type == "NAVIGATION_BAR":
+                    nav = r
+                    break
+            return win, area, nav
+    return win, None, None
+
+
+def region_to_screen(win, region, rx, ry):
+    """Konversi koordinat region Blender (bottom-up) ke pixel layar Windows (top-down, multi-monitor safe)."""
+    client = get_blender_client_origin()
+    if client is not None and win.height > 0:
+        cx, cy, _, ch = client
+        # ClientToScreen(0,0) = top-left of client area; Blender y=0 is bottom of client area
+        sx = cx + region.x + rx
+        sy = cy + (ch - (region.y + ry))
+        return int(round(sx)), int(round(sy))
+    _, sh = get_screen_size()
+    sx = win.x + region.x + rx
+    sy = sh - (win.y + region.y + ry)
+    return int(round(sx)), int(round(sy))
+
+
+def project_3d_to_region(pt3d):
+    win, area, region, _ = find_view3d_context()
+    if not (win and area and region):
+        return None, None, None
+    rv3d = area.spaces[0].region_3d
+    pos2d = location_3d_to_region_2d(region, rv3d, Vector(pt3d))
+    if pos2d is None:
+        return None, None, None
+    return win, region, (pos2d.x, pos2d.y)
+
+
+def project_3d_to_screen(pt3d):
+    win, region, p2d = project_3d_to_region(pt3d)
+    if p2d is None:
+        return None
+    return region_to_screen(win, region, p2d[0], p2d[1])
+
+
+def get_shading_button_screen(mode="MATERIAL", calibration=None):
+    win, _, _, hdr = find_view3d_context()
+    if not (win and hdr):
+        return None
+    cal = calibration or DEFAULT_UI_CALIBRATION
+    scale = get_ui_scale()
+    offsets = cal["shading_offsets_from_right"]
+    rx = hdr.width - offsets.get(mode.upper(), 58) * scale
+    ry = hdr.height * 0.5
+    return region_to_screen(win, hdr, rx, ry)
+
+
+def get_props_tab_screen(tab_name="MATERIAL", calibration=None):
+    win, area, nav = find_properties_area()
+    if not (win and area):
+        return None
+    cal = calibration or DEFAULT_UI_CALIBRATION
+    scale = get_ui_scale()
+    target_region = nav if nav else area
+    rx = (nav.width * 0.5) if nav else (cal.get("props_tab_x", 16) * scale)
+    t_key = tab_name.upper()
+    base_from_top = cal["props_tabs_from_top"].get(t_key, 438)
+    # Curve tidak memiliki tab PARTICLE -> tab DATA & MATERIAL naik 1 baris (28px)
+    active = getattr(bpy.context.view_layer.objects, "active", None) if hasattr(bpy.context, "view_layer") else None
+    if active is not None and active.type == "CURVE" and t_key in ("PHYSICS", "CONSTRAINT", "DATA", "MATERIAL"):
+        base_from_top -= 28
+    from_top = base_from_top * scale
+    ry = target_region.height - from_top
+    return region_to_screen(win, target_region, rx, max(16, ry))
+
+
+def get_props_material_tab_screen(calibration=None):
+    return get_props_tab_screen("MATERIAL", calibration=calibration)
+
+
+def get_view3d_center_screen():
+    win, _, region, _ = find_view3d_context()
+    if not (win and region):
+        return 960, 500
+    return region_to_screen(win, region, region.width * 0.5, region.height * 0.5)
+
+
+def collect_ui_targets(calibration=None):
+    return {
+        "WIREFRAME": get_shading_button_screen("WIREFRAME", calibration),
+        "SOLID": get_shading_button_screen("SOLID", calibration),
+        "MATERIAL": get_shading_button_screen("MATERIAL", calibration),
+        "RENDERED": get_shading_button_screen("RENDERED", calibration),
+        "PROPS_WORLD": get_props_tab_screen("WORLD", calibration),
+        "PROPS_OBJECT": get_props_tab_screen("OBJECT", calibration),
+        "PROPS_MODIFIER": get_props_tab_screen("MODIFIER", calibration),
+        "PROPS_MATERIAL": get_props_tab_screen("MATERIAL", calibration),
+        "VIEW3D_CENTER": get_view3d_center_screen(),
+    }
+
+
+def save_calibration_screenshot(out_path, calibration=None):
+    win, _, _, _ = find_view3d_context()
+    if not win:
+        return None
+    base, ext = os.path.splitext(out_path)
+    raw_path = f"{base}__raw{ext or '.png'}"
+    bpy.ops.screen.screenshot(filepath=raw_path)
+    targets = collect_ui_targets(calibration)
+    print(f"[CALIBRATE] ui_scale={get_ui_scale():.2f} targets={targets}", flush=True)
+
+    client = get_blender_client_origin()
+    if client is not None:
+        win_left, win_top, _, _ = client
+    else:
+        _, sh = get_screen_size()
+        win_left = win.x
+        win_top = sh - (win.y + win.height)
+
+    img = bpy.data.images.load(raw_path)
+    palette = {
+        "WIREFRAME": (0.22, 0.74, 0.97, 1.0),
+        "SOLID": (0.35, 0.95, 0.55, 1.0),
+        "MATERIAL": (0.99, 0.78, 0.22, 1.0),
+        "RENDERED": (1.0, 0.30, 0.30, 1.0),
+        "PROPS_WORLD": (0.80, 0.55, 1.0, 1.0),
+        "PROPS_OBJECT": (0.99, 0.60, 0.20, 1.0),
+        "PROPS_MODIFIER": (0.22, 0.85, 0.90, 1.0),
+        "PROPS_MATERIAL": (1.0, 0.35, 0.70, 1.0),
+        "VIEW3D_CENTER": (1.0, 1.0, 1.0, 1.0),
+    }
+    w, h = img.size[0], img.size[1]
+    pixels = list(img.pixels)
+    for name, pt in targets.items():
+        if not pt:
+            continue
+        sx, sy = pt
+        px_c = int(round(sx - win_left))
+        py_c = (h - 1) - int(round(sy - win_top))
+        r, g, b, a = palette.get(name, (1.0, 1.0, 0.0, 1.0))
+        for d in range(-9, 10):
+            for px, py in ((px_c + d, py_c), (px_c, py_c + d)):
+                if 0 <= px < w and 0 <= py < h:
+                    idx = (py * w + px) * 4
+                    pixels[idx:idx + 4] = [r, g, b, a]
+        for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+            px, py = px_c + dx, py_c + dy
+            if 0 <= px < w and 0 <= py < h:
+                idx = (py * w + px) * 4
+                pixels[idx:idx + 4] = [0.0, 0.0, 0.0, 1.0]
+    img.pixels.foreach_set(pixels)
+    img.filepath_raw = out_path
+    img.file_format = "PNG"
+    img.save()
+    bpy.data.images.remove(img)
+    try:
+        os.remove(raw_path)
+    except OSError:
+        pass
+    print("[CALIBRATE] Saved:", out_path, flush=True)
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# Camera / Viewport helpers
+# ---------------------------------------------------------------------------
+def set_view_orbit(target, yaw_deg, pitch_deg, dist):
+    _, area, _, _ = find_view3d_context()
+    if not area:
+        return
+    rv3d = area.spaces[0].region_3d
+    rv3d.view_perspective = "PERSP"
+    rv3d.view_location = Vector(target)
+    rv3d.view_distance = dist
+    e = Euler((math.radians(pitch_deg), 0.0, math.radians(yaw_deg)), "XYZ")
+    rv3d.view_rotation = e.to_quaternion()
+
+
+def set_viewport_shading(mode):
+    _, area, _, _ = find_view3d_context()
+    if not area:
+        return
+    sp = area.spaces[0]
+    sp.shading.type = mode
+    if mode == "RENDERED":
+        sp.shading.use_scene_lights_render = True
+        sp.shading.use_scene_world_render = True
+        sp.overlay.show_extras = False
+        sp.overlay.show_relationship_lines = False
+        sp.overlay.show_floor = False
+        sp.overlay.show_axis_x = False
+        sp.overlay.show_axis_y = False
+        sp.overlay.show_cursor = False
+    elif mode == "MATERIAL":
+        sp.shading.use_scene_lights = False
+        sp.shading.use_scene_world = False
+        sp.overlay.show_extras = True
+        sp.overlay.show_floor = True
+    else:
+        sp.overlay.show_extras = True
+        sp.overlay.show_floor = True
+
+
+def set_properties_tab(tab_name="MATERIAL"):
+    _, area, _ = find_properties_area()
+    if area and hasattr(area.spaces[0], "context"):
+        try:
+            area.spaces[0].context = tab_name
+        except Exception:
+            pass
+
+
+def redraw_all():
+    wm = bpy.context.window_manager
+    if wm and wm.windows:
+        for area in wm.windows[0].screen.areas:
+            if area.type in ("VIEW_3D", "PROPERTIES", "OUTLINER"):
+                area.tag_redraw()
+
+
+# ---------------------------------------------------------------------------
+# In-Viewport GPU/BLF HUD + Anti-Overflow + Screencast Keys & Mouse
+# ---------------------------------------------------------------------------
+def _fit_text_ellipsis(font_id, text, max_w):
+    if max_w <= 20:
+        return ""
+    w, _ = blf.dimensions(font_id, text)
+    if w <= max_w:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if blf.dimensions(font_id, text[:mid] + "…")[0] <= max_w:
+            lo = mid
+        else:
+            hi = mid - 1
+    return (text[:lo] + "…") if lo > 0 else ""
+
+
+class ViewportHUD:
+    def __init__(self):
+        self.step_label = "Menyiapkan Demo..."
+        self.chapter_prefix = ""
+        self.desc = "Demo Terpandu — Blender"
+        self.shortcut = "SPACE Pause | ESC Stop"
+        self.progress = 0.0
+        self.paused = False
+        self.keys = []
+        self.mouse_btn = None
+        self.ring_pos = None
+        self.ring_alpha = 0.0
+        self.target_badge = ""
+        self.toast_text = ""
+        self.toast_until = 0.0
+        self.ripples = []
+        self.show_hud = True
+        self.show_screencast = True
+        self._handler = None
+        self._shader = None
+
+    def _get_shader(self):
+        if self._shader is None:
+            self._shader = gpu.shader.from_builtin("UNIFORM_COLOR")
+        return self._shader
+
+    def install(self):
+        if self._handler is None:
+            self._handler = bpy.types.SpaceView3D.draw_handler_add(
+                self._draw, (), "WINDOW", "POST_PIXEL"
+            )
+
+    def remove(self):
+        if self._handler is not None:
+            try:
+                bpy.types.SpaceView3D.draw_handler_remove(self._handler, "WINDOW")
+            except Exception:
+                pass
+            self._handler = None
+
+    def set_chapter(self, idx, total, title):
+        self.chapter_prefix = f"Bab {idx}/{total}: {title}  •  " if title else ""
+
+    def clear_chapter(self):
+        self.chapter_prefix = ""
+
+    def set(self, step_label, desc, shortcut="", progress=0.0, keys=None, mouse_btn=None, target_badge=""):
+        self.step_label = step_label
+        self.desc = desc
+        self.shortcut = shortcut or "ESC = Stop"
+        self.progress = max(0.0, min(1.0, progress))
+        if keys is not None:
+            self.keys = list(keys)
+        if mouse_btn is not None or keys is not None:
+            self.mouse_btn = mouse_btn
+        self.target_badge = target_badge
+
+    def set_ring_3d(self, pt3d, alpha=0.85):
+        _, _, p2d = project_3d_to_region(pt3d)
+        if p2d is not None:
+            self.ring_pos = p2d
+            self.ring_alpha = alpha
+        else:
+            self.ring_pos = None
+
+    def clear_ring(self):
+        self.ring_pos = None
+        self.ring_alpha = 0.0
+
+    def pulse_click_3d(self, pt3d, duration=0.55):
+        _, _, p2d = project_3d_to_region(pt3d)
+        if p2d is not None:
+            self.ripples.append((p2d[0], p2d[1], time.time(), duration))
+
+    def show_toast(self, text, duration=1.4):
+        self.toast_text = str(text)
+        self.toast_until = time.time() + max(0.3, float(duration))
+
+    def _draw_rect(self, x, y, w, h, color):
+        sh = self._get_shader()
+        verts = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+        tris = [(0, 1, 2), (0, 2, 3)]
+        batch = batch_for_shader(sh, "TRIS", {"pos": verts}, indices=tris)
+        sh.bind()
+        sh.uniform_float("color", color)
+        batch.draw(sh)
+
+    def _draw_rect_outline(self, x, y, w, h, color):
+        sh = self._get_shader()
+        pts = [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
+        batch = batch_for_shader(sh, "LINE_STRIP", {"pos": pts})
+        sh.bind()
+        sh.uniform_float("color", color)
+        batch.draw(sh)
+
+    def _draw_ring(self, cx, cy, r, color, segments=32):
+        sh = self._get_shader()
+        for dr in (0.0, 1.5):
+            pts = [
+                (cx + math.cos(2 * math.pi * i / segments) * (r + dr),
+                 cy + math.sin(2 * math.pi * i / segments) * (r + dr))
+                for i in range(segments + 1)
+            ]
+            batch = batch_for_shader(sh, "LINE_STRIP", {"pos": pts})
+            sh.bind()
+            sh.uniform_float("color", color)
+            batch.draw(sh)
+
+    def _measure_screencast_width(self, font_id, ui_s=1.0):
+        blf.size(font_id, int(round(13 * ui_s)))
+        key_widths = [max(int(round(28 * ui_s)), blf.dimensions(font_id, str(k))[0] + int(round(18 * ui_s))) for k in self.keys]
+        keys_total_w = sum(key_widths) + max(0, len(key_widths) - 1) * int(round(6 * ui_s))
+        content_w = int(round(54 * ui_s)) + (int(round(10 * ui_s)) + keys_total_w if self.keys else int(round(46 * ui_s)))
+        return max(int(round(132 * ui_s)), int(round(28 * ui_s)) + content_w), key_widths
+
+    def _draw_screencast_widget(self, wx, wy, font_id, ui_s=1.0):
+        widget_w, key_widths = self._measure_screencast_width(font_id, ui_s=ui_s)
+        mouse_area_w = int(round(54 * ui_s))
+        pad_x = int(round(14 * ui_s))
+        widget_h = int(round(84 * ui_s))
+
+        self._draw_rect(wx, wy, widget_w, widget_h, (0.06, 0.075, 0.10, 0.90))
+        self._draw_rect_outline(wx, wy, widget_w, widget_h, (0.28, 0.36, 0.48, 0.55))
+        self._draw_rect(wx, wy + widget_h - int(round(2 * ui_s)), widget_w, int(round(2 * ui_s)), (0.98, 0.75, 0.14, 0.55))
+
+        blf.size(font_id, int(round(11 * ui_s)))
+        blf.color(font_id, 0.62, 0.70, 0.80, 0.95)
+        blf.position(font_id, wx + pad_x, wy + widget_h - int(round(19 * ui_s)), 0)
+        blf.draw(font_id, "KEYS / MOUSE")
+
+        mx = wx + pad_x + int(round(4 * ui_s))
+        my = wy + int(round(13 * ui_s))
+        mw, mh = int(round(34 * ui_s)), int(round(46 * ui_s))
+        btn_h = int(round(20 * ui_s))
+        l_col = (0.22, 0.74, 0.97, 0.95) if self.mouse_btn == "LMB" else (0.16, 0.21, 0.29, 0.95)
+        m_col = (0.99, 0.78, 0.22, 0.95) if self.mouse_btn == "MMB" else (0.16, 0.21, 0.29, 0.95)
+        r_col = (0.22, 0.74, 0.97, 0.95) if self.mouse_btn == "RMB" else (0.16, 0.21, 0.29, 0.95)
+
+        b_side = int(round(13 * ui_s))
+        b_mid = int(round(6 * ui_s))
+        gap = max(1, int(round(1 * ui_s)))
+        self._draw_rect(mx, my, mw, mh - btn_h - int(round(2 * ui_s)), (0.12, 0.16, 0.22, 0.95))
+        self._draw_rect(mx, my + mh - btn_h, b_side, btn_h, l_col)
+        self._draw_rect(mx + b_side + gap, my + mh - btn_h, b_mid, btn_h, m_col)
+        self._draw_rect(mx + b_side + b_mid + gap * 2, my + mh - btn_h, mw - (b_side + b_mid + gap * 2), btn_h, r_col)
+        self._draw_rect_outline(mx, my, mw, mh, (0.48, 0.56, 0.68, 0.75))
+
+        if not self.keys:
+            blf.size(font_id, int(round(12 * ui_s)))
+            lbl = self.mouse_btn if self.mouse_btn else "Move"
+            blf.color(font_id, 0.85, 0.90, 0.96, 0.95)
+            blf.position(font_id, mx + mw + int(round(10 * ui_s)), my + int(round(16 * ui_s)), 0)
+            blf.draw(font_id, lbl)
+            return widget_w
+
+        kx = wx + pad_x + mouse_area_w + int(round(6 * ui_s))
+        ky = wy + int(round(20 * ui_s))
+        kh = int(round(32 * ui_s))
+        blf.size(font_id, int(round(13 * ui_s)))
+        for k, kw in zip(self.keys, key_widths):
+            self._draw_rect(kx, ky, kw, kh, (0.14, 0.19, 0.27, 0.98))
+            self._draw_rect(kx, ky, kw, int(round(3 * ui_s)), (0.22, 0.74, 0.97, 0.95))
+            self._draw_rect_outline(kx, ky, kw, kh, (0.35, 0.45, 0.58, 0.85))
+            tw, th = blf.dimensions(font_id, str(k))
+            blf.color(font_id, 0.98, 0.99, 1.0, 1.0)
+            blf.position(font_id, kx + (kw - tw) * 0.5, ky + (kh - th) * 0.5 + 1, 0)
+            blf.draw(font_id, str(k))
+            kx += kw + int(round(6 * ui_s))
+        return widget_w
+
+    def _draw(self):
+        region = bpy.context.region
+        if not region:
+            return
+        if not self.show_hud:
+            return
+        rw, rh = region.width, region.height
+        ui_s = max(1.0, min(2.0, get_ui_scale()))
+        bar_w = min(int(round(800 * ui_s)), max(int(round(440 * ui_s)), rw - int(round(160 * ui_s))))
+        bar_h = int(round(84 * ui_s))
+        bx = (rw - bar_w) * 0.5
+        by = int(round(26 * ui_s))
+        font_id = 0
+
+        gpu.state.blend_set("ALPHA")
+
+        # 1. Bar HUD utama (skala proporsional 1080p/1440p/4K HiDPI)
+        self._draw_rect(bx, by, bar_w, bar_h, (0.06, 0.075, 0.10, 0.90))
+        self._draw_rect_outline(bx, by, bar_w, bar_h, (0.28, 0.36, 0.48, 0.55))
+        accent = (0.99, 0.75, 0.14, 0.75) if self.paused else (0.22, 0.74, 0.97, 0.45)
+        self._draw_rect(bx, by + bar_h - int(round(2 * ui_s)), bar_w, int(round(2 * ui_s)), accent)
+
+        prog_h = int(round(5 * ui_s))
+        self._draw_rect(bx, by, bar_w, prog_h, (0.12, 0.16, 0.22, 0.95))
+        if self.progress > 0:
+            pcol = (0.99, 0.75, 0.14, 1.0) if self.paused else (0.22, 0.74, 0.97, 1.0)
+            self._draw_rect(bx, by, bar_w * self.progress, prog_h, pcol)
+
+        badge_text = "PAUSED — SPACE Lanjut" if self.paused else self.shortcut
+        blf.size(font_id, int(round(14 * ui_s)))
+        sw_txt, _ = blf.dimensions(font_id, badge_text)
+        pill_pad = int(round(22 * ui_s))
+        pill_w = min(bar_w * 0.45, sw_txt + pill_pad)
+        badge_fit = _fit_text_ellipsis(font_id, badge_text, pill_w - pill_pad)
+        pill_h = int(round(26 * ui_s))
+        px = bx + bar_w - pill_w - int(round(16 * ui_s))
+        py = by + bar_h - pill_h - int(round(10 * ui_s))
+        self._draw_rect(px, py, pill_w, pill_h, (0.18, 0.14, 0.08, 0.98) if self.paused else (0.14, 0.19, 0.27, 0.98))
+        self._draw_rect(px, py, pill_w, int(round(2 * ui_s)), (0.98, 0.75, 0.14, 0.95))
+
+        # Anti-collision header kiri vs pill kanan
+        blf.size(font_id, int(round(14 * ui_s)))
+        avail_left = max(80, (px - int(round(14 * ui_s))) - (bx + int(round(18 * ui_s))))
+        header_fit = _fit_text_ellipsis(font_id, f"{self.chapter_prefix}{self.step_label}", avail_left)
+        blf.color(font_id, 0.49, 0.83, 0.99, 1.0)
+        blf.position(font_id, bx + int(round(18 * ui_s)), by + bar_h - int(round(28 * ui_s)), 0)
+        blf.draw(font_id, header_fit)
+
+        blf.size(font_id, int(round(14 * ui_s)))
+        blf.color(font_id, 0.99, 0.78, 0.22, 1.0)
+        blf.position(font_id, px + int(round(11 * ui_s)), py + int(round(7 * ui_s)), 0)
+        blf.draw(font_id, badge_fit)
+
+        # Anti-overflow deskripsi utama (auto-shrink font 18 -> 16 -> 15 -> 14 * ui_s lalu elipsis)
+        max_desc_w = bar_w - int(round(36 * ui_s))
+        chosen_sz = int(round(14 * ui_s))
+        for sz in (18, 16, 15, 14):
+            sc_sz = int(round(sz * ui_s))
+            blf.size(font_id, sc_sz)
+            if blf.dimensions(font_id, self.desc)[0] <= max_desc_w:
+                chosen_sz = sc_sz
+                break
+        blf.size(font_id, chosen_sz)
+        desc_fit = _fit_text_ellipsis(font_id, self.desc, max_desc_w)
+        blf.color(font_id, 0.97, 0.98, 0.99, 1.0)
+        blf.position(font_id, bx + int(round(18 * ui_s)), by + int(round(20 * ui_s)), 0)
+        blf.draw(font_id, desc_fit)
+
+        # 2. Widget Screencast Keys & Mouse (ukur lebar eksak — nol tabrakan dengan HUD bar!)
+        if self.show_screencast:
+            tools_w = 0
+            area = getattr(bpy.context, "area", None)
+            if area:
+                for r in area.regions:
+                    if r.type == "TOOLS":
+                        tools_w = max(tools_w, int(r.width))
+            exact_w, _ = self._measure_screencast_width(font_id, ui_s=ui_s)
+            wx = tools_w + int(round(18 * ui_s))
+            wy = by if bx >= (wx + exact_w + int(round(18 * ui_s))) else (by + bar_h + int(round(12 * ui_s)))
+            self._draw_screencast_widget(wx, wy, font_id, ui_s=ui_s)
+
+        # 3. Callout badge opsional di kanan-atas viewport (HiDPI 4K safe — bebas dari Options & gizmo XYZ!)
+        if self.target_badge:
+            blf.size(font_id, int(round(13 * ui_s)))
+            tw, _ = blf.dimensions(font_id, self.target_badge)
+            bw, bh = tw + int(round(22 * ui_s)), int(round(26 * ui_s))
+            tx, ty = rw - bw - int(round(102 * ui_s)), rh - bh - int(round(56 * ui_s))
+            is_done_badge = self.target_badge.startswith("✓")
+            self._draw_rect(tx, ty, bw, bh, (0.06, 0.095, 0.12, 0.94) if is_done_badge else (0.06, 0.075, 0.10, 0.92))
+            self._draw_rect_outline(tx, ty, bw, bh, (0.22, 0.74, 0.97, 0.75) if is_done_badge else (0.28, 0.36, 0.48, 0.55))
+            self._draw_rect(tx, ty + bh - int(round(2 * ui_s)), bw, int(round(2 * ui_s)), (0.22, 0.88, 0.65, 0.95) if is_done_badge else (0.98, 0.75, 0.14, 0.95))
+            blf.color(font_id, *( (0.45, 0.95, 0.75, 1.0) if is_done_badge else (0.99, 0.85, 0.35, 1.0) ))
+            blf.position(font_id, tx + int(round(11 * ui_s)), ty + int(round(7 * ui_s)), 0)
+            blf.draw(font_id, self.target_badge)
+
+        # 3b. Toast notifikasi sementara (tengah-atas viewport, tidak menimpa target_badge!)
+        now_t = time.time()
+        if self.toast_text and now_t < self.toast_until:
+            blf.size(font_id, int(round(14 * ui_s)))
+            tw, _ = blf.dimensions(font_id, self.toast_text)
+            bw, bh = tw + int(round(26 * ui_s)), int(round(28 * ui_s))
+            tx, ty = (rw - bw) * 0.5, rh - bh - int(round(52 * ui_s))
+            self._draw_rect(tx, ty, bw, bh, (0.06, 0.075, 0.10, 0.92))
+            self._draw_rect_outline(tx, ty, bw, bh, (0.22, 0.74, 0.97, 0.70))
+            blf.color(font_id, 0.49, 0.86, 1.0, 1.0)
+            blf.position(font_id, tx + int(round(13 * ui_s)), ty + int(round(8 * ui_s)), 0)
+            blf.draw(font_id, self.toast_text)
+
+        # 4. Cincin sorot target 3D ganda
+        if self.ring_pos is not None and self.ring_alpha > 0.01:
+            self._draw_ring(self.ring_pos[0], self.ring_pos[1], 18, (0.22, 0.74, 0.97, self.ring_alpha))
+            self._draw_ring(self.ring_pos[0], self.ring_pos[1], 7, (0.99, 0.78, 0.22, self.ring_alpha))
+
+        # 5. Click ripple pulse animation
+        now = time.time()
+        alive = []
+        for rx, ry, t0, dur in self.ripples:
+            p = (now - t0) / max(0.05, dur)
+            if p < 1.0:
+                alpha = (1.0 - p) * 0.9
+                self._draw_ring(rx, ry, 10 + 34 * p, (0.22, 0.74, 0.97, alpha))
+                self._draw_ring(rx, ry, 5 + 14 * p, (0.99, 0.78, 0.22, alpha * 0.8))
+                alive.append((rx, ry, t0, dur))
+        self.ripples = alive
+
+        gpu.state.blend_set("NONE")
+
+
+# ---------------------------------------------------------------------------
+# Reusable Non-Blocking Demo Director (v0.6.0 — Ultra-Detail Multi-Chapter Engine)
+# ---------------------------------------------------------------------------
+class DemoDirector:
+    def __init__(self, title="Demo Blender", total_steps=10, script_dir=None, default_speed=1.35, front_axis="-Y"):
+        self.title = title
+        self.total_steps = max(1, int(total_steps))
+        self.front_axis = str(front_axis).strip().upper()
+        self.script_dir = script_dir or os.getcwd()
+        self.plugin_settings = load_plugin_settings()
+        self.opts = parse_cli_options(default_speed=default_speed)
+        self.calibration = load_ui_calibration(self.script_dir)
+        # Hormati speed dari settings.json plugin bila user tidak memberi flag --speed eksplisit di CLI!
+        if (not self.opts.get("speed_explicit")) and isinstance(self.plugin_settings.get("speed"), (int, float)):
+            self.speed = max(0.3, float(self.plugin_settings["speed"]))
+        else:
+            self.speed = self.opts["speed"]
+        self.auto_quit = self.opts["auto_quit"]
+        self.save_shot = self.opts["shot"]
+        self.calibrate_out = self.opts["calibrate"]
+        self.move_mouse = not self.opts["no_move_mouse"]
+
+        self.hud = ViewportHUD()
+        feats = self.plugin_settings.get("features") if isinstance(self.plugin_settings.get("features"), dict) else {}
+        if "show_hud" in feats:
+            self.hud.show_hud = bool(feats["show_hud"])
+        if "show_screencast" in feats:
+            self.hud.show_screencast = bool(feats["show_screencast"])
+        self.queue = []
+        self._pending_chapter = None
+        self.max_step_seen = 0
+        self.steps_seen = []
+        self.empty_edit_selections = []
+        self.cur_idx = -1
+        self.cur_start = 0.0
+        self.cur_dur = 0.0
+        self.cur_tick = None
+        self.mouse_start = get_cursor_pos()
+        self.stopped = False
+
+        # Playback state (SPACE pause/resume, RIGHT skip, UP/DOWN live speed)
+        self.paused = False
+        self._pause_t0 = 0.0
+        self._prev_space = False
+        self._prev_right = False
+        self._prev_up = False
+        self._prev_down = False
+        self._speed_mult = 1.0
+
+        # Track viewport orbit state so add_focus_phase glides smoothly from anywhere
+        self.cam_state = {
+            "target": Vector((0.0, 0.0, 0.35)),
+            "yaw": front_yaw_deg(self.front_axis, 36.0),
+            "pitch": 68.0,
+            "dist": 2.85,
+        }
+
+    def set_orbit_state(self, target, yaw, pitch, dist):
+        self.cam_state["target"] = Vector(target)
+        self.cam_state["yaw"] = float(yaw)
+        self.cam_state["pitch"] = float(pitch)
+        self.cam_state["dist"] = float(dist)
+        set_view_orbit(target, yaw_deg=yaw, pitch_deg=pitch, dist=dist)
+
+    def shading_btn(self, mode):
+        return get_shading_button_screen(mode, self.calibration)
+
+    def props_tab_btn(self, tab_name="MATERIAL"):
+        return get_props_tab_screen(tab_name, self.calibration)
+
+    def move_cursor(self, x, y):
+        if self.move_mouse:
+            set_cursor_pos(x, y)
+
+    def move_cursor_smooth(self, target_xy, factor=0.28, max_step=48.0):
+        """Gerakkan kursor mulus dengan batas kecepatan & perlambatan eksponensial (anti-teleport sejati!)."""
+        if not self.move_mouse or target_xy is None:
+            return
+        cx, cy = get_cursor_pos()
+        dx = target_xy[0] - cx
+        dy = target_xy[1] - cy
+        dist = math.hypot(dx, dy)
+        if dist < 1.5:
+            set_cursor_pos(target_xy[0], target_xy[1])
+            return
+        step = min(dist, max_step, max(4.0, dist * factor))
+        ratio = step / dist
+        set_cursor_pos(cx + dx * ratio, cy + dy * ratio)
+
+    def move_mouse_toward(self, target_xy, t, arc=16.0):
+        if not self.move_mouse or target_xy is None:
+            return
+        x0, y0 = self.mouse_start
+        x1, y1 = target_xy
+        e = ease_in_out(t)
+        bend = math.sin(math.pi * e) * min(arc, math.hypot(x1 - x0, y1 - y0) * 0.06)
+        set_cursor_pos(x0 + (x1 - x0) * e, y0 + (y1 - y0) * e - bend)
+
+    def log_coords(self):
+        win, _, _, hdr = find_view3d_context()
+        if win and hdr:
+            targets = collect_ui_targets(self.calibration)
+            print(
+                f"[UI] core=v{CORE_VERSION} ui_scale={get_ui_scale():.2f} "
+                f"win=({win.x},{win.y},{win.width}x{win.height}) "
+                f"hdr=({hdr.x},{hdr.y},{hdr.width}x{hdr.height}) "
+                f"mat_btn={targets['MATERIAL']} ren_btn={targets['RENDERED']} "
+                f"props_mat={targets['PROPS_MATERIAL']}",
+                flush=True,
+            )
+
+    def add_chapter(self, chapter_idx, chapter_total, title):
+        """Tempelkan label bab ke fase berikutnya (tanpa fase stub 0.05s yang mengganggu tombol Skip)."""
+        self._pending_chapter = (chapter_idx, chapter_total, title)
+
+    def begin_step(self, idx, desc, shortcut="", keys=(), mouse_btn=None, target_badge=""):
+        i_val = int(idx)
+        self.max_step_seen = max(self.max_step_seen, i_val)
+        self.steps_seen.append(i_val)
+        self.hud.set(
+            f"Langkah {idx}/{self.total_steps}",
+            desc,
+            shortcut,
+            idx / self.total_steps,
+            keys=keys,
+            mouse_btn=mouse_btn,
+            target_badge=target_badge,
+        )
+        print(f"[{idx}/{self.total_steps}] {desc}  [{shortcut}]", flush=True)
+
+    def add_phase(self, dur, on_start=None, on_tick=None, scale_by_speed=True):
+        chap = self._pending_chapter
+        self._pending_chapter = None
+        if chap is not None:
+            orig_start = on_start
+
+            def _wrapped_start(c=chap, fn=orig_start):
+                self.hud.set_chapter(c[0], c[1], c[2])
+                if fn:
+                    fn()
+
+            on_start = _wrapped_start
+        actual = (dur / self.speed) if scale_by_speed else dur
+        self.queue.append((max(0.05, actual), on_start, on_tick, bool(scale_by_speed)))
+
+    def add_countdown(self, seconds=3, target=(0.0, 0.0, 0.35), yaw=36.0, pitch=68.0, dist=2.85):
+        for sec in range(seconds, 0, -1):
+            def _start(s=sec):
+                self.hud.clear_chapter()
+                self.hud.set(
+                    "Siap merekam...",
+                    f"{self.title} dimulai dalam {s} dtk (SPACE=Pause, →=Skip, ESC=Stop)",
+                    f"{s}",
+                    0.0,
+                    keys=(),
+                    mouse_btn=None,
+                )
+                maximize_blender_window()
+                if s == seconds:
+                    dismiss_splash(move_mouse=self.move_mouse)
+                self.set_orbit_state(target, yaw, pitch, dist)
+                if s == 1:
+                    self.log_coords()
+            self.add_phase(1.0, on_start=_start, scale_by_speed=False)
+
+    def add_intro_clear_scene(self, step1=1, step2=2, next_orbit=None, dur1=1.8, dur2=1.3):
+        """Helper standar anti-boilerplate: pilih kubus default (LMB + ripple 1x) -> hapus (X -> Delete)."""
+        state = {"cube": None, "clicked": False}
+
+        def s1_start():
+            state["cube"] = bpy.data.objects.get("Cube")
+            state["clicked"] = False
+            self.begin_step(step1, "Pilih kubus default di tengah viewport", "Klik Kiri Kubus", keys=(), mouse_btn="LMB")
+            bpy.ops.object.select_all(action="DESELECT")
+            self.mouse_start = get_cursor_pos()
+
+        def s1_tick(t):
+            cube = state["cube"]
+            pt = cube.location if (cube and cube.name in bpy.data.objects) else Vector((0.0, 0.0, 0.0))
+            self.move_mouse_toward(project_3d_to_screen(pt), t)
+            self.hud.set_ring_3d(pt, alpha=0.9)
+            if t >= 0.90 and not state["clicked"] and cube and cube.name in bpy.data.objects:
+                select_only([cube])
+                self.hud.pulse_click_3d(pt)
+                state["clicked"] = True
+
+        def s2_start():
+            self.begin_step(step2, "Hapus kubus default agar ruang kerja bersih", "X → Delete", keys=["X"], mouse_btn=None)
+            for nm in ("Cube", "Camera", "Light"):
+                o = bpy.data.objects.get(nm)
+                if o:
+                    bpy.data.objects.remove(o, do_unlink=True)
+            self.hud.clear_ring()
+            if next_orbit is not None:
+                tgt, yv, pv, dv = next_orbit
+                self.set_orbit_state(tgt, yv, pv, dv)
+
+        self.add_phase(dur1, s1_start, s1_tick)
+        self.add_phase(dur2, s2_start)
+
+    def add_camera_glide(self, target=None, yaw=None, pitch=None, dist=None, focus_targets=None, margin=1.65, dur=1.1):
+        """Geser/zoom kamera secara sinematik & mulus di antara langkah TANPA memakan nomor langkah."""
+        state = {}
+
+        def _start():
+            exit_edit_mode()
+            self.hud.clear_ring()
+            state["t0"] = self.cam_state["target"].copy()
+            state["y0"] = self.cam_state["yaw"]
+            state["p0"] = self.cam_state["pitch"]
+            state["d0"] = self.cam_state["dist"]
+            if focus_targets is not None:
+                b = compute_bounds(focus_targets, include_hidden=True)
+                state["t1"] = b["center"]
+                state["d1"] = recommended_orbit_distance(b["radius"], margin=margin) if dist is None else float(dist)
+            else:
+                state["t1"] = Vector(target) if target is not None else state["t0"].copy()
+                state["d1"] = state["d0"] if dist is None else float(dist)
+            state["y1"] = state["y0"] if yaw is None else shortest_yaw_target(state["y0"], yaw)
+            state["p1"] = state["p0"] if pitch is None else float(pitch)
+
+        def _tick(t):
+            e = ease_in_out(t)
+            self.set_orbit_state(
+                state["t0"].lerp(state["t1"], e),
+                state["y0"] + (state["y1"] - state["y0"]) * e,
+                state["p0"] + (state["p1"] - state["p0"]) * e,
+                state["d0"] + (state["d1"] - state["d0"]) * e,
+            )
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_focus_phase(self, idx, desc, targets, yaw=None, pitch=None, margin=1.65, dur=1.8, shortcut="Numpad . / Focus"):
+        state = {}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=["Num ."], mouse_btn="MMB")
+            self.hud.clear_ring()
+            b = compute_bounds(targets, include_hidden=True)
+            state["t0"] = self.cam_state["target"].copy()
+            state["t1"] = b["center"]
+            state["y0"] = self.cam_state["yaw"]
+            state["y1"] = state["y0"] if yaw is None else shortest_yaw_target(state["y0"], yaw)
+            state["p0"] = self.cam_state["pitch"]
+            state["p1"] = self.cam_state["pitch"] if pitch is None else float(pitch)
+            state["d0"] = self.cam_state["dist"]
+            state["d1"] = recommended_orbit_distance(b["radius"], margin=margin)
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            e = ease_in_out(t)
+            tgt = state["t0"].lerp(state["t1"], e)
+            yv = state["y0"] + (state["y1"] - state["y0"]) * e
+            pv = state["p0"] + (state["p1"] - state["p0"]) * e
+            dv = state["d0"] + (state["d1"] - state["d0"]) * e
+            self.set_orbit_state(tgt, yv, pv, dv)
+            cx, cy = get_view3d_center_screen()
+            self.move_mouse_toward((cx - 60 + 120 * e, cy), t, arc=0)
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_scale_reveal_phase(self, objs_fn, idx, desc, shortcut="Shift+A", dur=2.0, keys=("Shift", "A"), mouse_btn="LMB", start_scale=(0.05, 0.05, 0.05), scale_from_center=True, stagger=0.0, click_each=False):
+        """Scale pop halus — aman untuk origin=(0,0,0), rotasi Euler/Quaternion, Parent-Child, & stagger click_each!"""
+        state = {}
+
+        def _apply_scale_pose(o, sc0, loc0, piv_local, rot_m, rot_inv, sx, sy, sz):
+            o.scale = Vector((sx, sy, sz))
+            if scale_from_center:
+                rx = sx / sc0.x if abs(sc0.x) > 1e-6 else 1.0
+                ry = sy / sc0.y if abs(sc0.y) > 1e-6 else 1.0
+                rz = sz / sc0.z if abs(sc0.z) > 1e-6 else 1.0
+                dl = rot_inv @ (loc0 - piv_local)
+                dl_scaled = Vector((dl.x * rx, dl.y * ry, dl.z * rz))
+                o.location = piv_local + (rot_m @ dl_scaled)
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
+            objs = _iter_target_objects(objs_fn)
+            state["objs"] = objs
+            if not objs:
+                return
+            state["orig_scale"] = [o.scale.copy() for o in objs]
+            state["orig_loc"] = [o.location.copy() for o in objs]
+            state["pivots_world"] = [compute_bounds([o], include_hidden=True)["center"] for o in objs]
+            state["pivots_local"] = [
+                (o.parent.matrix_world.inverted() @ pw) if o.parent is not None else pw.copy()
+                for o, pw in zip(objs, state["pivots_world"])
+            ]
+            state["rot_m"] = [o.matrix_basis.to_quaternion().to_matrix() for o in objs]
+            state["rot_inv"] = [m.inverted() for m in state["rot_m"]]
+            state["pulsed"] = [False] * len(objs)
+            for i, (o, sc0, loc0, piv_l, rm, rinv) in enumerate(zip(objs, state["orig_scale"], state["orig_loc"], state["pivots_local"], state["rot_m"], state["rot_inv"])):
+                hide_initially = bool(stagger > 0.0 and len(objs) > 1 and i > 0)
+                o.hide_viewport = hide_initially
+                o.hide_render = hide_initially
+                _apply_scale_pose(o, sc0, loc0, piv_l, rm, rinv, start_scale[0], start_scale[1], start_scale[2])
+            select_only(objs)
+            state["center"] = compute_bounds(objs, include_hidden=True)["center"]
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            objs = state.get("objs", [])
+            if not objs:
+                return
+            n = len(objs)
+            active_pt = state["center"]
+            for i, (o, sc0, loc0, piv_w, piv_l, rm, rinv) in enumerate(zip(objs, state["orig_scale"], state["orig_loc"], state["pivots_world"], state["pivots_local"], state["rot_m"], state["rot_inv"])):
+                lt = stagger_t(t, i, n, stagger)
+                if stagger > 0.0 and n > 1 and lt <= 0.0 and t < 1.0:
+                    o.hide_viewport = True
+                    o.hide_render = True
+                    continue
+                o.hide_viewport = False
+                o.hide_render = False
+                e = max(0.02, ease_out_back(lt))
+                sx = start_scale[0] + (sc0.x - start_scale[0]) * e
+                sy = start_scale[1] + (sc0.y - start_scale[1]) * e
+                sz = start_scale[2] + (sc0.z - start_scale[2]) * e
+                _apply_scale_pose(o, sc0, loc0, piv_l, rm, rinv, sx, sy, sz)
+                if 0.0 < lt < 1.0:
+                    active_pt = piv_w
+                if click_each and lt >= 0.96 and not state["pulsed"][i]:
+                    self.hud.pulse_click_3d(piv_w)
+                    state["pulsed"][i] = True
+            sp = project_3d_to_screen(active_pt)
+            if stagger > 0.0 and n > 1:
+                self.move_cursor_smooth(sp, factor=0.28, max_step=48.0)
+            else:
+                self.move_mouse_toward(sp, t)
+            self.hud.set_ring_3d(active_pt, alpha=0.85 * (1.0 - 0.5 * t))
+            if t >= 1.0:
+                for o, sc0, loc0 in zip(objs, state["orig_scale"], state["orig_loc"]):
+                    o.hide_viewport = False
+                    o.hide_render = False
+                    o.scale = sc0
+                    o.location = loc0
+                if not click_each:
+                    self.hud.pulse_click_3d(state["center"])
+                self.hud.clear_ring()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_slide_assembly_phase(self, objs_fn, idx, desc, shortcut="G → Snap Pasang", slide_offset=(0.0, 0.0, 0.25), dur=2.0, keys=("G",), mouse_btn="LMB", stagger=0.0, click_each=False):
+        """Efek rakit mekanis (exploded-view slide-in), aman untuk Parent-Child, anti-teleport, & ripple click_each!"""
+        state = {}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
+            objs = _iter_target_objects(objs_fn)
+            state["objs"] = objs
+            if not objs:
+                return
+            state["dst"] = [o.location.copy() for o in objs]
+            off_w = Vector(slide_offset)
+            state["offs"] = [
+                (o.parent.matrix_world.inverted().to_3x3() @ off_w) if o.parent is not None else off_w.copy()
+                for o in objs
+            ]
+            state["pulsed"] = [False] * len(objs)
+            for i, (o, dst, off_l) in enumerate(zip(objs, state["dst"], state["offs"])):
+                hide_initially = bool(stagger > 0.0 and len(objs) > 1 and i > 0)
+                o.hide_viewport = hide_initially
+                o.hide_render = hide_initially
+                o.location = dst + off_l
+            select_only(objs)
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            objs = state.get("objs", [])
+            if not objs:
+                return
+            n = len(objs)
+            lead = objs[0]
+            for i, (o, dst, off_l) in enumerate(zip(objs, state["dst"], state["offs"])):
+                lt = stagger_t(t, i, n, stagger)
+                if stagger > 0.0 and n > 1 and lt <= 0.0 and t < 1.0:
+                    o.hide_viewport = True
+                    o.hide_render = True
+                    continue
+                o.hide_viewport = False
+                o.hide_render = False
+                e = ease_out_cubic(lt)
+                o.location = dst + off_l * (1.0 - e)
+                if 0.0 < lt < 1.0:
+                    lead = o
+                if click_each and lt >= 0.96 and not state["pulsed"][i]:
+                    self.hud.pulse_click_3d(compute_bounds([o], include_hidden=True)["center"])
+                    state["pulsed"][i] = True
+            pt = compute_bounds([lead], include_hidden=True)["center"]
+            sp = project_3d_to_screen(pt)
+            if sp:
+                if stagger > 0.0 and n > 1:
+                    self.move_cursor_smooth(sp, factor=0.28, max_step=48.0)
+                elif t < 0.25:
+                    self.move_mouse_toward(sp, t / 0.25, arc=10.0)
+                else:
+                    self.move_cursor(sp[0], sp[1])
+            self.hud.set_ring_3d(pt, alpha=0.85 * (1.0 - 0.4 * t))
+            if t >= 1.0:
+                for o, dst in zip(objs, state["dst"]):
+                    o.hide_viewport = False
+                    o.hide_render = False
+                    o.location = dst
+                if not click_each:
+                    self.hud.pulse_click_3d(pt)
+                self.hud.clear_ring()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_mesh_build_phase(self, objs_fn, idx, desc, shortcut="Mesh Build", dur=2.0, keys=("Shift", "A", "E"), mouse_btn="LMB"):
+        """Bangun poligon mesh secara bertahap (face-by-face via modifier DemoBuild, bersih otomatis & ESC-safe!)."""
+        state = {"objs": [], "p0": Vector((0, 0, 0)), "p1": Vector((0, 0, 0))}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
+            objs = [o for o in _iter_target_objects(objs_fn) if o.type == "MESH"]
+            state["objs"] = objs
+            if not objs:
+                return
+            for o in objs:
+                o.hide_viewport = False
+                o.hide_render = False
+                mod = o.modifiers.get("DemoBuild") or o.modifiers.new("DemoBuild", "BUILD")
+                mod.frame_start = 1.0
+                mod.frame_duration = 100.0
+            bpy.context.scene.frame_set(1)
+            select_only(objs)
+            b = compute_bounds(objs, include_hidden=True)
+            state["p0"] = b["min"].copy()
+            state["p1"] = b["max"].copy()
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            objs = state["objs"]
+            if not objs:
+                return
+            e = ease_in_out(t)
+            bpy.context.scene.frame_set(int(max(1, min(101, 1 + e * 100))))
+            p3 = state["p0"].lerp(state["p1"], e)
+            sp = project_3d_to_screen(p3)
+            if sp:
+                if t < 0.20:
+                    self.move_mouse_toward(sp, t / 0.20, arc=10.0)
+                else:
+                    self.move_cursor_smooth(sp, factor=0.30, max_step=52.0)
+            self.hud.set_ring_3d(p3, alpha=0.85 * (1.0 - 0.4 * t))
+            if t >= 1.0:
+                for o in objs:
+                    mod = o.modifiers.get("DemoBuild")
+                    if mod:
+                        o.modifiers.remove(mod)
+                bpy.context.scene.frame_set(1)
+                self.hud.pulse_click_3d(state["p0"].lerp(state["p1"], 0.5))
+                self.hud.clear_ring()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_ui_action_phase(self, idx, desc, ui_target="PROPS_MODIFIER", on_click=None, dur=1.8, shortcut="UI Click", keys=(), mouse_btn="LMB", badge_label=None):
+        """Gerakkan kursor presisi ke tombol UI Blender (Shading/Properties), jalankan aksi klik & konfirmasi badge!"""
+        state = {"done": False}
+        key_u = str(ui_target).upper()
+        lbl = badge_label or key_u.replace("PROPS_", "").title()
+
+        def _target_xy():
+            if key_u in ("WIREFRAME", "SOLID", "MATERIAL", "RENDERED"):
+                return self.shading_btn(key_u)
+            if key_u.startswith("PROPS_"):
+                return self.props_tab_btn(key_u[6:])
+            return get_view3d_center_screen()
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn, target_badge=f"↗ {lbl}")
+            self.hud.clear_ring()
+            if key_u.startswith("PROPS_"):
+                set_properties_tab(key_u[6:])
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            self.move_mouse_toward(_target_xy(), min(1.0, t * 1.25))
+            if t >= 0.72 and not state["done"]:
+                if key_u in ("WIREFRAME", "SOLID", "MATERIAL", "RENDERED"):
+                    set_viewport_shading(key_u)
+                if on_click:
+                    on_click()
+                self.hud.target_badge = f"✓ {lbl}"
+                state["done"] = True
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_studio_stage_phase(self, idx, desc, col_model, col_studio, stage="floor", mat_floor_fn=None, dur=1.8, shortcut="Shift+A → Studio", keys=("Shift", "A"), front_axis=None):
+        """Pasang komponen studio satu per satu ('floor', 'key', 'fill', 'rim', 'camera') untuk demo Ultra-Detail!"""
+        state = {"created": [], "pt": Vector((0, 0, 0))}
+        eff_front = self.front_axis if front_axis is None else str(front_axis).strip().upper()
+        st = str(stage).lower()
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn="LMB")
+            mat_floor = mat_floor_fn() if callable(mat_floor_fn) else mat_floor_fn
+            created, b = setup_studio_stage(col_model, col_studio, stage=st, mat_floor=mat_floor, front_axis=eff_front)
+            state["created"] = created
+            if created:
+                select_only(created)
+                state["pt"] = created[0].location.copy() if st != "floor" else Vector((b["center"].x, b["center"].y, 0.02))
+            else:
+                state["pt"] = b["center"].copy()
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            sp = project_3d_to_screen(state["pt"])
+            if sp:
+                self.move_mouse_toward(sp, min(1.0, t * 1.25))
+            self.hud.set_ring_3d(state["pt"], alpha=0.85 * (1.0 - 0.4 * t))
+            if t >= 1.0:
+                self.hud.pulse_click_3d(state["pt"])
+                self.hud.clear_ring()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_modifier_ramp_phase(self, obj_fn, mod_name, prop_name, v0, v1, idx, desc, shortcut="Modifier", dur=2.2, keys=("Ctrl", "B"), mouse_btn="LMB", is_int=False, sweep_pts=None, focus_props_tab="MODIFIER"):
+        state = {}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
+            obj = obj_fn() if callable(obj_fn) else obj_fn
+            obj.hide_viewport = False
+            obj.hide_render = False
+            select_only([obj])
+            if focus_props_tab:
+                set_properties_tab(focus_props_tab)
+            state["obj"] = obj
+            state["mod"] = obj.modifiers.get(mod_name)
+            if state["mod"] is not None:
+                setattr(state["mod"], prop_name, int(round(v0)) if is_int else v0)
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            e = ease_in_out(t)
+            mod = state["mod"]
+            if mod is not None:
+                val = v0 + (v1 - v0) * e
+                setattr(mod, prop_name, int(round(val)) if is_int else val)
+            if sweep_pts and len(sweep_pts) >= 2:
+                if t < 0.20:
+                    p3 = Vector(sweep_pts[0])
+                    self.move_mouse_toward(project_3d_to_screen(p3), t / 0.20, arc=10.0)
+                else:
+                    p3 = _sample_polyline(sweep_pts, ease_in_out((t - 0.20) / 0.80))
+                    sp = project_3d_to_screen(p3)
+                    if sp:
+                        self.move_cursor(sp[0], sp[1])
+                self.hud.set_ring_3d(p3, alpha=0.85)
+            elif focus_props_tab:
+                self.move_mouse_toward(self.props_tab_btn(focus_props_tab), min(1.0, t * 1.3))
+            if t >= 1.0:
+                self.hud.clear_ring()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_boolean_cut_phase(self, target_fn, cutter_fn, idx, desc, shortcut="Boolean Cut", operation="DIFFERENCE", solver="EXACT", dur=2.4, keys=("Ctrl", "-"), mouse_btn="LMB"):
+        """Dukung 1 cutter atau banyak cutter sekaligus (glide mulus + click ripple per lubang!)."""
+        state = {"applied": [], "cutters": [], "centers": [], "last_i": -1}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
+            target = target_fn() if callable(target_fn) else target_fn
+            cutters = _iter_target_objects(cutter_fn)
+            state["target"] = target
+            state["cutters"] = cutters
+            state["applied"] = [False] * len(cutters)
+            state["centers"] = []
+            state["last_i"] = -1
+            for c in cutters:
+                c.hide_viewport = False
+                c.hide_render = True
+                c.display_type = "WIRE"
+                state["centers"].append(compute_bounds([c], include_hidden=True)["center"])
+            select_only(cutters + ([target] if target else []))
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            cutters = state["cutters"]
+            target = state.get("target")
+            if not cutters or target is None:
+                return
+            n = len(cutters)
+            active_i = min(n - 1, int(t * n))
+            if active_i != state["last_i"]:
+                state["last_i"] = active_i
+                self.mouse_start = get_cursor_pos()
+            seg_t = max(0.0, min(1.0, (t * n) - active_i))
+            pt_active = state["centers"][active_i]
+            self.move_mouse_toward(project_3d_to_screen(pt_active), min(1.0, seg_t * 1.4))
+            self.hud.set_ring_3d(pt_active, alpha=0.9)
+            for i, c in enumerate(cutters):
+                thr = 0.55 if n == 1 else (0.35 + 0.50 * (i / max(1, n - 1)))
+                if t >= thr and not state["applied"][i]:
+                    mod = target.modifiers.new(f"Bool_{c.name}", "BOOLEAN")
+                    mod.operation = operation
+                    mod.object = c
+                    valid_solvers = [it.identifier for it in mod.bl_rna.properties["solver"].enum_items]
+                    mod.solver = solver if solver in valid_solvers else valid_solvers[0]
+                    if mod.solver == "EXACT" and hasattr(mod, "use_hole_tolerant"):
+                        mod.use_hole_tolerant = True
+                    state["applied"][i] = True
+                    self.hud.pulse_click_3d(state["centers"][i])
+            if t >= 1.0:
+                for c in cutters:
+                    c.hide_viewport = True
+                    c.hide_render = True
+                select_only([target])
+                self.hud.clear_ring()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_edit_mode_phase(self, obj_fn, idx, desc, select_mode="EDGE", selector_fn=None, sweep_pts=None, dur=2.2, shortcut="Tab → Edit Mode", keys=("Tab", "2"), clean_modifiers=True, exit_after=True):
+        state = {}
+
+        def _start():
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn="LMB")
+            obj = obj_fn() if callable(obj_fn) else obj_fn
+            state["obj"] = obj
+            enter_edit_mode(obj, select_mode=select_mode, select_all=(selector_fn is None), clean_modifiers=clean_modifiers)
+            if selector_fn is not None:
+                m = select_mode.upper()
+                hit_count = 0
+                if m == "EDGE":
+                    hit_count = select_edges_where(obj, selector_fn)
+                elif m == "VERT":
+                    hit_count = select_verts_where(obj, selector_fn)
+                elif m == "FACE":
+                    hit_count = select_faces_where(obj, selector_fn)
+                if hit_count == 0:
+                    self.empty_edit_selections.append((int(idx), obj.name))
+                    print(f"[WARN] Edit Mode langkah {idx} memilih 0 {m} pada '{obj.name}' — cek selector_fn!", flush=True)
+            state["center"] = compute_bounds([obj], include_hidden=True)["center"]
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            if sweep_pts and len(sweep_pts) >= 2:
+                if t < 0.20:
+                    p3 = Vector(sweep_pts[0])
+                    self.move_mouse_toward(project_3d_to_screen(p3), t / 0.20, arc=10.0)
+                else:
+                    p3 = _sample_polyline(sweep_pts, ease_in_out((t - 0.20) / 0.80))
+                    sp = project_3d_to_screen(p3)
+                    if sp:
+                        self.move_cursor(sp[0], sp[1])
+                self.hud.set_ring_3d(p3, alpha=0.88)
+            else:
+                self.move_mouse_toward(project_3d_to_screen(state["center"]), t)
+                self.hud.set_ring_3d(state["center"], alpha=0.85)
+            if t >= 1.0:
+                self.hud.clear_ring()
+                if exit_after:
+                    exit_edit_mode()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_tube_phase(self, obj_fn, idx, desc, shortcut, pt_start, pt_end, dur=2.0, keys=(), mouse_btn="LMB"):
+        """Animasi tumbuh mulus untuk pipa/kabel: mendukung lambda/obj, CURVE (bevel_factor_end) & MESH (BUILD)."""
+        state = {}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
+            obj = obj_fn() if callable(obj_fn) else obj_fn
+            state["obj"] = obj
+            obj.hide_viewport = False
+            obj.hide_render = False
+            select_only([obj])
+            if obj.type == "CURVE":
+                state["mode"] = "CURVE"
+                obj.data.bevel_factor_start = 0.0
+                obj.data.bevel_factor_end = 0.01
+            else:
+                state["mode"] = "BUILD"
+                mod = obj.modifiers.get("DemoBuild") or obj.modifiers.new("DemoBuild", "BUILD")
+                mod.frame_start = 1.0
+                mod.frame_duration = 100.0
+                bpy.context.scene.frame_set(1)
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            e = ease_in_out(t)
+            obj = state["obj"]
+            if state["mode"] == "CURVE":
+                obj.data.bevel_factor_end = max(0.01, e)
+            else:
+                bpy.context.scene.frame_set(int(max(1, min(101, 1 + e * 100))))
+            p3 = Vector(pt_start).lerp(Vector(pt_end), e)
+            sp = project_3d_to_screen(p3)
+            if sp:
+                if t < 0.2:
+                    self.move_mouse_toward(sp, t / 0.2, arc=10.0)
+                else:
+                    self.move_cursor(sp[0], sp[1])
+            self.hud.set_ring_3d(p3, alpha=0.85 * (1.0 - 0.5 * t))
+            if t >= 1.0:
+                if state["mode"] == "CURVE":
+                    obj.data.bevel_factor_end = 1.0
+                else:
+                    mod = obj.modifiers.get("DemoBuild")
+                    if mod:
+                        obj.modifiers.remove(mod)
+                    bpy.context.scene.frame_set(1)
+                self.hud.clear_ring()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_tubes_phase(self, specs_fn, idx, desc, shortcut="Curve → Bevel", dur=2.6, keys=("Shift", "A"), mouse_btn="LMB", stagger=0.35):
+        """Animasikan banyak pipa/kurva (CURVE & MESH) tumbuh mulus berurutan tanpa tabrakan frame!
+        specs_fn: list/callable of (obj, pt_start, pt_end).
+        """
+        state = {"items": [], "has_mesh": False}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
+            specs = specs_fn() if callable(specs_fn) else specs_fn
+            valid_specs = [(obj, Vector(p0), Vector(p1)) for obj, p0, p1 in specs if obj is not None]
+            n = len(valid_specs)
+            span = max(0.15, 1.0 - min(0.75, stagger * max(0, n - 1))) if (n > 1 and stagger > 0.0) else 1.0
+            step = (1.0 - span) / max(1, n - 1) if (n > 1 and stagger > 0.0) else 0.0
+            items = []
+            has_mesh = False
+            for i, (obj, p0, p1) in enumerate(valid_specs):
+                hide_init = bool(stagger > 0.0 and n > 1 and i > 0)
+                obj.hide_viewport = hide_init
+                obj.hide_render = hide_init
+                if obj.type == "CURVE":
+                    obj.data.bevel_factor_start = 0.0
+                    obj.data.bevel_factor_end = 0.01
+                    mode = "CURVE"
+                else:
+                    mod = obj.modifiers.get("DemoBuild") or obj.modifiers.new("DemoBuild", "BUILD")
+                    mod.frame_start = 1.0 + (i * step) * 100.0
+                    mod.frame_duration = max(1.0, span * 100.0)
+                    mode = "BUILD"
+                    has_mesh = True
+                items.append((obj, p0, p1, mode))
+            state["items"] = items
+            state["has_mesh"] = has_mesh
+            if has_mesh:
+                bpy.context.scene.frame_set(1)
+            if items:
+                select_only([it[0] for it in items])
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            items = state["items"]
+            if not items:
+                return
+            n = len(items)
+            if state["has_mesh"]:
+                bpy.context.scene.frame_set(int(max(1, min(101, 1 + t * 100))))
+            active_pt = None
+            for i, (obj, p0, p1, mode) in enumerate(items):
+                lt = stagger_t(t, i, n, stagger)
+                if stagger > 0.0 and n > 1 and lt <= 0.0 and t < 1.0:
+                    obj.hide_viewport = True
+                    obj.hide_render = True
+                    continue
+                obj.hide_viewport = False
+                obj.hide_render = False
+                e = ease_in_out(lt)
+                if mode == "CURVE":
+                    obj.data.bevel_factor_end = max(0.01, e)
+                if 0.0 < lt < 1.0 or (active_pt is None and lt > 0.0):
+                    active_pt = p0.lerp(p1, e)
+            if active_pt is not None:
+                sp = project_3d_to_screen(active_pt)
+                if sp:
+                    if stagger > 0.0 and n > 1:
+                        self.move_cursor_smooth(sp, factor=0.30, max_step=66.0)
+                    elif t < 0.18:
+                        self.move_mouse_toward(sp, t / 0.18, arc=10.0)
+                    else:
+                        self.move_cursor(sp[0], sp[1])
+                self.hud.set_ring_3d(active_pt, alpha=0.85 * (1.0 - 0.4 * t))
+            if t >= 1.0:
+                for obj, _, _, mode in items:
+                    obj.hide_viewport = False
+                    obj.hide_render = False
+                    if mode == "CURVE":
+                        obj.data.bevel_factor_end = 1.0
+                    else:
+                        mod = obj.modifiers.get("DemoBuild")
+                        if mod:
+                            obj.modifiers.remove(mod)
+                if state["has_mesh"]:
+                    bpy.context.scene.frame_set(1)
+                self.hud.clear_ring()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_wireframe_inspect_phase(self, idx, desc="Periksa topologi mesh dalam mode Wireframe", dur=2.2, return_shading="SOLID", shortcut="Z → Wireframe", keys=("Z",)):
+        """Berpindah sejenak ke mode Wireframe (kursor ke tombol Wireframe di header) lalu kembali rapi (skip-safe!)."""
+        state = {"in_wire": False, "restored": False}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn="LMB", target_badge="↗ Wireframe")
+            self.hud.clear_ring()
+            bpy.ops.object.select_all(action="DESELECT")
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            if t < 0.32:
+                self.move_mouse_toward(self.shading_btn("WIREFRAME"), min(1.0, t / 0.28))
+            elif t < 0.90:
+                if not state["in_wire"]:
+                    set_viewport_shading("WIREFRAME")
+                    self.hud.target_badge = "✓ Wireframe"
+                    state["in_wire"] = True
+                    self.mouse_start = get_cursor_pos()
+                cx, cy = get_view3d_center_screen()
+                p = (t - 0.32) / 0.58
+                self.move_mouse_toward((cx - 80 + 160 * p, cy), p, arc=0)
+            if t >= 0.90 and not state["restored"]:
+                if return_shading:
+                    set_viewport_shading(return_shading)
+                self.hud.target_badge = ""
+                state["restored"] = True
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_object_transform_phase(self, objs_fn, idx, desc, rot_delta_deg=(0.0, 0.0, 0.0), loc_delta=(0.0, 0.0, 0.0), ping_pong=True, dur=2.2, shortcut="R → Uji Gerak", keys=("R",), mouse_btn="LMB"):
+        """Animasikan rotasi/translasi objek secara halus (misal uji belok roda / buka pintu) lalu kembali rapi jika ping_pong=True."""
+        state = {}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
+            objs = _iter_target_objects(objs_fn)
+            state["objs"] = objs
+            state["loc0"] = [o.location.copy() for o in objs]
+            state["rot0"] = [o.rotation_euler.copy() for o in objs]
+            state["center"] = compute_bounds(objs, include_hidden=True)["center"] if objs else Vector((0.0, 0.0, 0.0))
+            select_only(objs)
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            objs = state.get("objs", [])
+            if not objs:
+                return
+            w = math.sin(math.pi * max(0.0, min(1.0, t))) if ping_pong else ease_in_out(t)
+            rd = Vector([math.radians(a) for a in rot_delta_deg])
+            ld = Vector(loc_delta)
+            for o, l0, r0 in zip(objs, state["loc0"], state["rot0"]):
+                o.location = l0 + ld * w
+                o.rotation_euler = Euler((r0.x + rd.x * w, r0.y + rd.y * w, r0.z + rd.z * w), "XYZ")
+            sp = project_3d_to_screen(state["center"])
+            self.move_mouse_toward(sp, min(1.0, t * 1.3))
+            self.hud.set_ring_3d(state["center"], alpha=0.82 * (1.0 - 0.4 * t))
+            if t >= 1.0:
+                if ping_pong:
+                    for o, l0, r0 in zip(objs, state["loc0"], state["rot0"]):
+                        o.location = l0
+                        o.rotation_euler = r0
+                self.hud.clear_ring()
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_material_apply_phase(self, idx, desc, assignments_fn, dur=2.5, shortcut="Z → Material Preview", keys=("Z",), switch_to_material_preview=True):
+        """Pindah Material Preview / Tab Material Properties, auto-select objek target agar slot tampil real-time, lalu terapkan PBR."""
+        state = {"applied": False, "pairs": [], "first_obj": None}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(
+                idx,
+                desc,
+                shortcut,
+                keys=keys,
+                mouse_btn="LMB",
+                target_badge="↗ Material Preview" if switch_to_material_preview else "→ Material Tab",
+            )
+            self.hud.clear_ring()
+            pairs = assignments_fn() if callable(assignments_fn) else assignments_fn
+            resolved = []
+            first_obj = None
+            for targets, mat in (pairs or []):
+                objs = _iter_target_objects(targets)
+                if first_obj is None and objs:
+                    first_obj = objs[0]
+                resolved.append((objs, mat))
+            state["pairs"] = resolved
+            state["first_obj"] = first_obj
+            if first_obj is not None:
+                select_only([first_obj])
+            set_properties_tab("MATERIAL")
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            btn = self.shading_btn("MATERIAL") if switch_to_material_preview else self.props_tab_btn("MATERIAL")
+            self.move_mouse_toward(btn, min(1.0, t * 1.25))
+            if t >= 0.70 and not state["applied"]:
+                if switch_to_material_preview:
+                    set_viewport_shading("MATERIAL")
+                for objs, mat in state["pairs"]:
+                    assign_material(objs, mat)
+                if state["first_obj"] is not None:
+                    self.hud.pulse_click_3d(compute_bounds([state["first_obj"]], include_hidden=True)["center"])
+                self.hud.target_badge = "✓ Material Preview" if switch_to_material_preview else "✓ Material Diterapkan"
+                state["applied"] = True
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_rendered_studio_phase(self, idx, desc, col_model, col_studio, mat_floor_fn, dur=2.5, shortcut="Z → Rendered", keys=("Z",), front_axis=None):
+        """Satu panggilan bersih untuk restore Subsurf, pasang Auto-Studio (sesuai front_axis!), lalu klik Rendered."""
+        state = {"switched": False}
+        eff_front = self.front_axis if front_axis is None else str(front_axis).strip().upper()
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(
+                idx,
+                desc,
+                shortcut,
+                keys=keys,
+                mouse_btn="LMB",
+                target_badge="↗ Rendered",
+            )
+            set_subsurf_preview_mode(col_model, preview=False)
+            mat_floor = mat_floor_fn() if callable(mat_floor_fn) else mat_floor_fn
+            setup_auto_studio(col_model, col_studio, mat_floor=mat_floor, front_axis=eff_front)
+            bpy.ops.object.select_all(action="DESELECT")
+            bpy.context.view_layer.objects.active = None
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            self.move_mouse_toward(self.shading_btn("RENDERED"), min(1.0, t * 1.25))
+            if t >= 0.82 and not state["switched"]:
+                set_viewport_shading("RENDERED")
+                self.hud.target_badge = "✓ Rendered"
+                state["switched"] = True
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_orbit_phase(self, idx, desc, target=None, yaw0=None, yaw1=None, pitch0=None, pitch1=None, dist0=None, dist1=None, dur=2.2, shortcut="MMB Drag Orbit"):
+        state = {}
+
+        def _start():
+            exit_edit_mode()
+            self.begin_step(idx, desc, shortcut, keys=(), mouse_btn="MMB")
+            self.hud.clear_ring()
+            state["tgt"] = Vector(target) if target is not None else self.cam_state["target"].copy()
+            state["y0"] = self.cam_state["yaw"] if yaw0 is None else float(yaw0)
+            state["y1"] = (state["y0"] + 360.0) if yaw1 is None else float(yaw1)
+            state["p0"] = self.cam_state["pitch"] if pitch0 is None else float(pitch0)
+            state["p1"] = state["p0"] if pitch1 is None else float(pitch1)
+            state["d0"] = self.cam_state["dist"] if dist0 is None else float(dist0)
+            state["d1"] = state["d0"] if dist1 is None else float(dist1)
+            self.mouse_start = get_cursor_pos()
+
+        def _tick(t):
+            e = ease_in_out(t)
+            self.set_orbit_state(
+                state["tgt"],
+                state["y0"] + (state["y1"] - state["y0"]) * e,
+                state["p0"] + (state["p1"] - state["p0"]) * e,
+                state["d0"] + (state["d1"] - state["d0"]) * e,
+            )
+            cx, cy = get_view3d_center_screen()
+            self.move_mouse_toward((cx - 90 + 180 * e, cy - 20 + 40 * e), t, arc=0)
+
+        self.add_phase(dur, _start, _tick)
+
+    def add_save_and_finish(self, blend_filename="model_hasil.blend", target=None, yaw=None, pitch=None, dist=None, hold_s=3.0, restore_subsurf_col=None):
+        def _start():
+            exit_edit_mode()
+            if restore_subsurf_col is not None:
+                set_subsurf_preview_mode(restore_subsurf_col, preview=False)
+            self.hud.clear_chapter()
+            out_blend = os.path.join(self.script_dir, blend_filename)
+            try:
+                bpy.ops.wm.save_as_mainfile(filepath=out_blend)
+                print("[SAVED]", out_blend, flush=True)
+            except Exception as exc:
+                print("[WARN] save failed:", exc, flush=True)
+            self.hud.set(
+                f"Selesai {self.total_steps}/{self.total_steps}!",
+                f"{self.title} selesai & disimpan! Silakan hentikan rekaman (OBS / Win+G).",
+                "DONE",
+                1.0,
+                keys=(),
+                mouse_btn=None,
+                target_badge="",
+            )
+            self.hud.clear_ring()
+            tgt = self.cam_state["target"] if target is None else target
+            yv = self.cam_state["yaw"] if yaw is None else float(yaw)
+            pv = self.cam_state["pitch"] if pitch is None else float(pitch)
+            dst = self.cam_state["dist"] if dist is None else dist
+            self.set_orbit_state(tgt, yv, pv, dst)
+            if self.save_shot:
+                try:
+                    bpy.ops.screen.screenshot(filepath=self.save_shot)
+                    print("[SHOT]", self.save_shot, flush=True)
+                except Exception as exc:
+                    print("[WARN] shot failed:", exc, flush=True)
+
+        self.add_phase(hold_s, _start, scale_by_speed=False)
+
+    def build_timeline(self):
+        raise NotImplementedError
+
+    def _run_calibration_mode(self):
+        maximize_blender_window()
+        dismiss_splash(move_mouse=self.move_mouse)
+
+        def _cap():
+            self.log_coords()
+            save_calibration_screenshot(self.calibrate_out, self.calibration)
+            if self.auto_quit:
+                bpy.ops.wm.quit_blender()
+            return None
+
+        bpy.app.timers.register(_cap, first_interval=1.2)
+
+    def start(self):
+        try:
+            bpy.context.preferences.view.show_splash = False
+        except Exception:
+            pass
+        if self.calibrate_out:
+            self._run_calibration_mode()
+            return
+        maximize_blender_window()
+        self.hud.install()
+        self.build_timeline()
+        self.cur_idx = -1
+        bpy.app.timers.register(self._timer_cb, first_interval=0.25)
+
+    def _poll_playback_controls(self):
+        """SPACE = Pause/Resume, RIGHT = Skip, UP/DOWN = Kecepatan live (hanya saat Blender foreground)."""
+        if not is_blender_foreground():
+            self._prev_space = False
+            self._prev_right = False
+            self._prev_up = False
+            self._prev_down = False
+            return False
+
+        sp_now = key_down(VK_SPACE)
+        if sp_now and not self._prev_space and self.cur_idx >= 0:
+            self.paused = not self.paused
+            self.hud.paused = self.paused
+            if self.paused:
+                self._pause_t0 = time.time()
+                print("[PAUSE] Demo dijeda (SPACE untuk lanjut).", flush=True)
+            else:
+                self.cur_start += (time.time() - self._pause_t0)
+                self.mouse_start = get_cursor_pos()
+                print("[RESUME] Demo dilanjutkan.", flush=True)
+            redraw_all()
+        self._prev_space = sp_now
+
+        up_now = key_down(VK_UP)
+        dn_now = key_down(VK_DOWN)
+        if (up_now and not self._prev_up) or (dn_now and not self._prev_down):
+            delta = 0.25 if (up_now and not self._prev_up) else -0.25
+            old_mult = self._speed_mult
+            self._speed_mult = max(0.5, min(3.0, round(self._speed_mult + delta, 2)))
+            if self._speed_mult != old_mult:
+                if self.cur_dur > 0 and getattr(self, "_cur_scalable", True):
+                    now = time.time()
+                    cur_t = max(0.0, min(1.0, (now - self.cur_start) / self.cur_dur))
+                    self.cur_dur = max(0.05, self.cur_dur * (old_mult / self._speed_mult))
+                    self.cur_start = now - cur_t * self.cur_dur
+                eff = self.speed * self._speed_mult
+                self.hud.show_toast(f"Kecepatan: {eff:.2f}x", duration=1.4)
+                print(f"[SPEED] Kecepatan live diubah ke {eff:.2f}x", flush=True)
+                redraw_all()
+        self._prev_up = up_now
+        self._prev_down = dn_now
+
+        rt_now = key_down(VK_RIGHT)
+        skip_now = bool(rt_now and not self._prev_right and self.cur_idx >= 0 and not self.paused)
+        self._prev_right = rt_now
+        if skip_now:
+            print("[SKIP] Melompat ke langkah berikutnya.", flush=True)
+        return skip_now
+
+    def _timer_cb(self):
+        if self.stopped or esc_pressed():
+            if esc_pressed():
+                self.hud.paused = False
+                self.hud.set(
+                    "Dihentikan (ESC)",
+                    "Demo dihentikan oleh pengguna. Model sementara tetap ada di Blender.",
+                    "ESC",
+                    self.hud.progress,
+                    keys=["ESC"],
+                    mouse_btn=None,
+                )
+                print("[STOP] Demo dibatalkan oleh ESC.", flush=True)
+                redraw_all()
+            self.stop()
+            return None
+
+        skip_phase = self._poll_playback_controls()
+        if self.paused:
+            return 0.05
+
+        now = time.time()
+        if self.cur_idx < 0 or skip_phase or (now - self.cur_start) >= self.cur_dur:
+            if self.cur_tick is not None:
+                try:
+                    self.cur_tick(1.0)
+                except Exception as exc:
+                    print("[ERR] tick final:", exc, flush=True)
+            self.cur_idx += 1
+            if self.cur_idx >= len(self.queue):
+                self.stop()
+                if self.auto_quit:
+                    bpy.ops.wm.quit_blender()
+                return None
+            entry = self.queue[self.cur_idx]
+            dur, on_start, on_tick = entry[0], entry[1], entry[2]
+            scalable = entry[3] if len(entry) >= 4 else True
+            self._cur_scalable = scalable
+            self.cur_dur = max(0.05, dur / self._speed_mult) if scalable else dur
+            self.cur_start = now
+            self.cur_tick = on_tick
+            if on_start:
+                try:
+                    on_start()
+                except Exception as exc:
+                    print("[ERR] start:", exc, flush=True)
+            redraw_all()
+            return 0.02
+
+        t = max(0.0, min(1.0, (now - self.cur_start) / self.cur_dur))
+        if self.cur_tick is not None:
+            try:
+                self.cur_tick(t)
+            except Exception as exc:
+                print("[ERR] tick:", exc, flush=True)
+        redraw_all()
+        return 0.02
+
+    def stop(self):
+        self.stopped = True
+        self.paused = False
+        self.hud.paused = False
+        exit_edit_mode()
+        cleanup_temp_demo_modifiers()
+        restore_all_subsurf_levels()
+        redraw_all()
+        if not self.auto_quit:
+            def _delayed_cleanup():
+                try:
+                    self.hud.remove()
+                    redraw_all()
+                except Exception:
+                    pass
+                return None
+            bpy.app.timers.register(_delayed_cleanup, first_interval=3.5)
+        else:
+            self.hud.remove()
+
+
+def schedule_demo(director_factory, delay_s=0.6):
+    holder = {"d": None}
+
+    def _boot():
+        holder["d"] = director_factory()
+        holder["d"].start()
+        return None
+
+    bpy.app.timers.register(_boot, first_interval=delay_s)
+    return holder

@@ -1,0 +1,90 @@
+<#
+.SYNOPSIS
+  Install atau update plugin Antigravity "agy-blender-demo" ke %USERPROFILE%\.gemini\config\plugins\agy-blender-demo.
+.DESCRIPTION
+  - Menyalin seluruh aset plugin (tanpa folder .git).
+  - Menjaga file pengaturan pengguna (%USERPROFILE%\.gemini\config\agy-blender-demo.settings.json) agar tidak tertimpa saat update.
+  - Secara default membersihkan duplikat skill standalone lama (%USERPROFILE%\.gemini\config\skills\blender-guided-demo) bila ada.
+#>
+param(
+    [switch]$KeepLegacySkill,
+    [switch]$ResetSettings,
+    [switch]$WithDesktopAndAutoStart
+)
+
+$ErrorActionPreference = "Stop"
+
+$RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$ConfigRoot = Join-Path $env:USERPROFILE ".gemini\config"
+$PluginDest = Join-Path $ConfigRoot "plugins\agy-blender-demo"
+$SettingsPath = Join-Path $ConfigRoot "agy-blender-demo.settings.json"
+$LegacySkillDir = Join-Path $ConfigRoot "skills\blender-guided-demo"
+
+Write-Host "=== Installing agy-blender-demo plugin ===" -ForegroundColor Cyan
+Write-Host "Sumber : $RepoRoot"
+Write-Host "Tujuan : $PluginDest"
+
+New-Item -ItemType Directory -Force -Path $PluginDest | Out-Null
+
+# Bersihkan isi lama di tujuan secara terkontrol agar file usang tidak tertinggal
+$CopyFiles = @(
+    "plugin.json",
+    "settings.default.json",
+    "Buka Pengaturan.bat",
+    "setup-desktop-autostart.ps1",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+)
+$CopyDirs = @(
+    "assets",
+    "rules",
+    "sidecars",
+    "skills"
+)
+
+foreach ($dirName in $CopyDirs) {
+    $srcDir = Join-Path $RepoRoot $dirName
+    $dstDir = Join-Path $PluginDest $dirName
+    if (Test-Path $dstDir) {
+        Remove-Item -Path $dstDir -Recurse -Force
+    }
+    if (Test-Path $srcDir) {
+        Copy-Item -Path $srcDir -Destination $dstDir -Recurse -Force
+    }
+}
+
+foreach ($fileName in $CopyFiles) {
+    $srcFile = Join-Path $RepoRoot $fileName
+    if (Test-Path $srcFile) {
+        Copy-Item -Path $srcFile -Destination (Join-Path $PluginDest $fileName) -Force
+    }
+}
+
+# Bersihkan __pycache__ jika sempat terbawa
+Get-ChildItem -Path $PluginDest -Directory -Filter "__pycache__" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+
+# Seed pengaturan global hanya jika belum ada (atau diminta -ResetSettings)
+$DefaultSettingsSrc = Join-Path $RepoRoot "settings.default.json"
+if ($ResetSettings -or (-not (Test-Path $SettingsPath))) {
+    Copy-Item -Path $DefaultSettingsSrc -Destination $SettingsPath -Force
+    Write-Host "[OK] Pengaturan awal dibuat: $SettingsPath" -ForegroundColor Green
+} else {
+    Write-Host "[OK] Pengaturan pengguna dipertahankan: $SettingsPath" -ForegroundColor Green
+}
+
+# Hapus duplikat skill standalone lama agar tidak bentrok dengan skill bawaan plugin
+if ((-not $KeepLegacySkill) -and (Test-Path $LegacySkillDir)) {
+    Remove-Item -Path $LegacySkillDir -Recurse -Force
+    Write-Host "[OK] Duplikat skill lama dibersihkan: $LegacySkillDir" -ForegroundColor Yellow
+}
+
+if ($WithDesktopAndAutoStart) {
+    & (Join-Path $PluginDest "setup-desktop-autostart.ps1") -StartNow
+}
+
+Write-Host ""
+Write-Host "Instalasi selesai!" -ForegroundColor Green
+Write-Host "  - Panel Pengaturan (Browser) : $PluginDest\Buka Pengaturan.bat"
+Write-Host "  - File Pengaturan Global     : $SettingsPath"
+Write-Host "  - Pasang Shortcut+AutoStart  : powershell -ExecutionPolicy Bypass -File `"$PluginDest\setup-desktop-autostart.ps1`" -StartNow"

@@ -1,0 +1,29 @@
+{
+  "name": "agy-blender-demo",
+  "displayName": "Blender Guided Demo Studio",
+  "version": "0.6.1",
+  "description": "Portable, record-ready inside-Blender 3D modeling guided demo engine & Blender Demo Studio settings panel for Antigravity: switch Low/Medium/High/Ultra detail presets, playback speed, GPU backend, feature flags, and manage local Blender demo projects with zero pip/add-on/MCP dependencies.",
+  "author": {
+    "name": "kokuachips-sys",
+    "url": "https://github.com/kokuachips-sys"
+  },
+  "homepage": "https://github.com/kokuachips-sys/agy-blender-demo",
+  "repository": "https://github.com/kokuachips-sys/agy-blender-demo",
+  "license": "MIT",
+  "keywords": [
+    "blender",
+    "3d-modeling",
+    "guided-demo",
+    "tutorial",
+    "automation",
+    "pbr",
+    "sidecar",
+    "antigravity-plugin"
+  ],
+  "logo": "assets/logo.png",
+  "suggestedPrompts": [
+    "Buatkan demo modeling 3D Blender kursi ergonomis sesuai pengaturan preset di Blender Demo Studio",
+    "Buatkan demo Ultra-Detail mobil sport 3D di Blender lengkap dengan Edit Mode, cat PBR bertahap, dan studio 3-lampu",
+    "Cek pengaturan aktif agy-blender-demo dan jalankan pemeriksaan headless pada demo Blender terakhir"
+  ]
+}
