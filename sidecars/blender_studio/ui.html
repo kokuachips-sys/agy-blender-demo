@@ -761,9 +761,10 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.6.2</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.7.0</span>
+          <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.6.2 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.7.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -787,7 +788,10 @@
           <h2 class="section-title">Preset Tingkat Detail Modeling</h2>
           <p class="section-desc">Pilih seberapa rinci langkah klik-per-klik yang dibuat agent untuk model 3D berikutnya.</p>
         </div>
-        <span class="pill pill-accent" id="activePresetBadge">ULTRA</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button class="btn btn-sm" id="btnCopyPrompt" type="button" title="Salin prompt Antigravity sesuai preset & fitur aktif">Salin Prompt</button>
+          <span class="pill pill-accent" id="activePresetBadge">ULTRA</span>
+        </div>
       </div>
       <div class="preset-grid" id="presetGrid"></div>
     </section>
@@ -796,7 +800,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.6.2 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.7.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -961,6 +965,8 @@
     confirmLaunchSlug: null,
     checkingSlugs: new Set(),
     checkResults: new Map(),
+    exportingSlugs: new Set(),
+    exportResults: new Map(),
     previewCache: new Map(),
   };
 
@@ -1015,7 +1021,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.6.2');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.7.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1231,6 +1237,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) tags.push(`<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
+      if (p.glb_size_mb != null) tags.push(`<span class="pill pill-ok">${p.glb_size_mb} MB .glb</span>`);
       if (p.dims_pass === true) tags.push(`<span class="pill pill-ok">DIM PASS</span>`);
 
       const confirming = state.confirmLaunchSlug === p.slug;
@@ -1246,11 +1253,20 @@
 
       const isChecking = state.checkingSlugs.has(p.slug);
       const checkRes = state.checkResults.get(p.slug);
+      const isExporting = state.exportingSlugs.has(p.slug);
+      const exportRes = state.exportResults.get(p.slug);
       const checkBox = checkRes ? `
         <div class="check-result ${checkRes.passed ? 'pass' : 'fail'}">
           ${checkRes.passed
             ? `PASS (${checkRes.duration_s} dtk${checkRes.steps_label ? ' · ' + escapeHtml(checkRes.steps_label) + ' langkah' : ''})<br/>${escapeHtml(checkRes.audit_line || '[CHECK] ALL_PASSED!')}`
             : `GAGAL (${checkRes.duration_s} dtk): ${escapeHtml(checkRes.error_line || 'Lihat log headless')}`}
+        </div>
+      ` : '';
+      const exportBox = exportRes ? `
+        <div class="check-result ${exportRes.exported ? 'pass' : 'fail'}">
+          ${exportRes.exported
+            ? `GLB OK (${exportRes.duration_s} dtk · ${exportRes.glb_size_mb} MB · ${exportRes.objects_count ?? '-'} objek)<br/>${escapeHtml(exportRes.glb_file)}`
+            : `Export GLB gagal: ${escapeHtml(exportRes.error || 'Error tidak dikenal')}`}
         </div>
       ` : '';
       const galleryBtn = (p.extra_renders && p.extra_renders.length > 1)
@@ -1269,10 +1285,12 @@
             </div>
             <div class="project-tags">${tags.join('')}</div>
             ${checkBox}
+            ${exportBox}
             ${confirmBox}
             <div class="project-actions">
               <button type="button" class="btn btn-primary btn-sm" data-launch="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Jalankan Demo</button>
               <button type="button" class="btn btn-sm" data-check="${escapeHtml(p.slug)}" ${isChecking ? 'disabled' : ''}>${isChecking ? 'Memeriksa…' : 'Cek Headless'}</button>
+              <button type="button" class="btn btn-sm" data-export-glb="${escapeHtml(p.slug)}" ${(isExporting || !p.blend_file) ? 'disabled' : ''}>${isExporting ? 'Mengekspor…' : 'Export GLB'}</button>
               ${galleryBtn}
               <button type="button" class="btn btn-sm" data-calibrate="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Kalibrasi UI</button>
               <button type="button" class="btn btn-sm" data-open="${escapeHtml(p.slug)}">Buka Folder</button>
@@ -1311,6 +1329,32 @@
           showToast(err.message, 'err');
         } finally {
           state.checkingSlugs.delete(slug);
+          renderProjects();
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-export-glb]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.exportGlb;
+        if (state.exportingSlugs.has(slug)) return;
+        state.exportingSlugs.add(slug);
+        renderProjects();
+        showToast('Mengekspor "' + slug + '" ke glTF 2.0 (.glb) secara headless…');
+        try {
+          const res = await api('/api/projects/export-glb', 'POST', { project: slug });
+          state.exportResults.set(slug, res);
+          const proj = bySlug.get(slug);
+          if (proj && res.exported) {
+            proj.glb_file = res.glb_file;
+            proj.glb_size_mb = res.glb_size_mb;
+          }
+          showToast(`Berhasil ekspor ${res.glb_file} (${res.glb_size_mb} MB)`);
+        } catch (err) {
+          state.exportResults.set(slug, { exported: false, error: err.message });
+          showToast(err.message, 'err');
+        } finally {
+          state.exportingSlugs.delete(slug);
           renderProjects();
         }
       });
@@ -1508,7 +1552,61 @@
     if (e.key === 'Escape') closeLightbox();
   });
 
+  async function checkUpdates() {
+    const badge = document.getElementById('updateBadge');
+    try {
+      const u = await api('/api/update-check', 'GET');
+      if (u.offline) {
+        badge.style.display = 'none';
+        return;
+      }
+      badge.href = u.release_url || 'https://github.com/kokuachips-sys/agy-blender-demo/releases';
+      if (u.update_available) {
+        badge.className = 'pill pill-warn';
+        badge.textContent = 'Update v' + u.latest_version + ' Tersedia';
+        badge.title = 'Klik untuk membuka rilis terbaru di GitHub';
+      } else {
+        badge.className = 'pill pill-ok';
+        badge.textContent = 'Terbaru';
+        badge.title = 'Versi Anda sudah paling baru (v' + u.latest_version + ')';
+      }
+      badge.style.display = 'inline-flex';
+    } catch {
+      badge.style.display = 'none';
+    }
+  }
+
+  async function copyPresetPrompt() {
+    const d = state.draft;
+    if (!d) return;
+    const preset = (d.detail_preset || 'ultra').toUpperCase();
+    const activeFeats = FEATURE_META.filter((f) => d.features && d.features[f.key]).map((f) => f.title).join(', ');
+    const promptText = d.language === 'en'
+      ? `Create a guided 3D modeling demo inside Blender for [YOUR 3D MODEL HERE] using my active agy-blender-demo settings (Preset: ${preset}, Speed: ${d.speed}x, Language: English, Enabled features: ${activeFeats}). Verify silently headless first.`
+      : `Buatkan demo modeling 3D terpandu di dalam Blender untuk [NAMA MODEL 3D ANDA] mengikuti pengaturan aktif agy-blender-demo saya (Preset: ${preset}, Kecepatan: ${d.speed}x, Bahasa: Indonesia, Fitur aktif: ${activeFeats}). Verifikasi headless diam-diam terlebih dahulu.`;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(promptText);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = promptText;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      showToast('Prompt preset ' + preset + ' disalin! Tempel ke Antigravity.');
+    } catch {
+      showToast('Gagal menyalin ke clipboard.', 'err');
+    }
+  }
+
+  document.getElementById('btnCopyPrompt').addEventListener('click', copyPresetPrompt);
+
   loadOverview(false);
+  checkUpdates();
 })();
 </script>
 </body>

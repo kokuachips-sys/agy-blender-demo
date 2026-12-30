@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.6.2 — Ultra-Detail Multi-Chapter Engine + Plugin Settings Integration (mendukung 12 hingga 100+ langkah detail!):
+Versi: 0.7.0 — Ultra-Detail Multi-Chapter Engine + i18n (ID/EN) + NumPy HiDPI + Quaternion Rigging:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,56 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.6.2"
+CORE_VERSION = "0.7.0"
+
+_I18N = {
+    "id": {
+        "preparing": "Menyiapkan Demo...",
+        "default_desc": "Demo Terpandu — Blender",
+        "default_shortcut": "SPACE Pause | ESC Stop",
+        "paused_badge": "PAUSED — SPACE Lanjut",
+        "chapter_fmt": "Bab {idx}/{total}: {title}  •  ",
+        "step_fmt": "Langkah {idx}/{total}",
+        "countdown_lbl": "Siap merekam...",
+        "countdown_desc": "{title} dimulai dalam {s} dtk (SPACE=Pause, →=Skip, ESC=Stop)",
+        "intro1_desc": "Pilih kubus default di tengah viewport",
+        "intro1_sc": "Klik Kiri Kubus",
+        "intro2_desc": "Hapus kubus default agar ruang kerja bersih",
+        "intro2_sc": "X → Delete",
+        "done_lbl": "Selesai {total}/{total}!",
+        "done_desc": "{title} selesai & disimpan! Silakan hentikan rekaman (OBS / Win+G).",
+        "stopped_lbl": "Dihentikan (ESC)",
+        "stopped_desc": "Demo dihentikan oleh pengguna. Model sementara tetap ada di Blender.",
+        "speed_toast": "Kecepatan: {eff:.2f}x",
+        "mat_applied": "✓ Material Diterapkan",
+    },
+    "en": {
+        "preparing": "Preparing Demo...",
+        "default_desc": "Guided Modeling Demo — Blender",
+        "default_shortcut": "SPACE Pause | ESC Stop",
+        "paused_badge": "PAUSED — SPACE Resume",
+        "chapter_fmt": "Chapter {idx}/{total}: {title}  •  ",
+        "step_fmt": "Step {idx}/{total}",
+        "countdown_lbl": "Ready to record...",
+        "countdown_desc": "{title} starts in {s}s (SPACE=Pause, →=Skip, ESC=Stop)",
+        "intro1_desc": "Select the default cube at viewport center",
+        "intro1_sc": "LMB Select Cube",
+        "intro2_desc": "Delete default cube for a clean workspace",
+        "intro2_sc": "X → Delete",
+        "done_lbl": "Done {total}/{total}!",
+        "done_desc": "{title} completed & saved! You may stop recording (OBS / Win+G).",
+        "stopped_lbl": "Stopped (ESC)",
+        "stopped_desc": "Demo stopped by user. Current model remains in Blender.",
+        "speed_toast": "Speed: {eff:.2f}x",
+        "mat_applied": "✓ Materials Applied",
+    },
+}
+
+
+def _tr(lang, key, **kwargs):
+    bucket = _I18N.get(str(lang or "id").lower(), _I18N["id"])
+    text = bucket.get(key, _I18N["id"].get(key, key))
+    return text.format(**kwargs) if kwargs else text
 
 user32 = ctypes.windll.user32
 
@@ -121,6 +170,7 @@ def parse_cli_options(default_speed=1.35):
     opts = {
         "speed": float(default_speed),
         "speed_explicit": False,
+        "lang": None,
         "auto_quit": False,
         "shot": None,
         "no_move_mouse": False,
@@ -144,6 +194,15 @@ def parse_cli_options(default_speed=1.35):
                     opts["speed_explicit"] = True
                 except ValueError:
                     print("[WARN] Nilai --speed tidak valid, memakai default:", opts["speed"], flush=True)
+                i += 1
+            elif a.startswith("--lang="):
+                val = a.split("=", 1)[1].strip().lower()
+                if val in ("id", "en"):
+                    opts["lang"] = val
+            elif a == "--lang" and nxt is not None:
+                val = str(nxt).strip().lower()
+                if val in ("id", "en"):
+                    opts["lang"] = val
                 i += 1
             elif a == "--auto-quit":
                 opts["auto_quit"] = True
@@ -624,17 +683,23 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
 
     for o in objs:
         unique_data.add(o.data.as_pointer())
-        # Cek duplikat bertumpuk persis (center + size identik dalam 1mm)
-        ob = compute_bounds([o], include_hidden=False)
-        sig = (
-            round(ob["center"].x, 3), round(ob["center"].y, 3), round(ob["center"].z, 3),
-            round(ob["size"].x, 3), round(ob["size"].y, 3), round(ob["size"].z, 3),
-        )
-        if ob["size"].length > 1e-4:
-            if sig in sig_map:
-                duplicate_pairs.append(f"{sig_map[sig]} == {o.name}")
-            else:
-                sig_map[sig] = o.name
+        # Cek duplikat bertumpuk persis tanpa memanggil view_layer.update() ulang di setiap iterasi (O(N))
+        if hasattr(o, "bound_box") and o.bound_box:
+            mw = o.matrix_world
+            c_pts = [mw @ Vector(corner) for corner in o.bound_box]
+            omin = Vector((min(p.x for p in c_pts), min(p.y for p in c_pts), min(p.z for p in c_pts)))
+            omax = Vector((max(p.x for p in c_pts), max(p.y for p in c_pts), max(p.z for p in c_pts)))
+            ocen = (omin + omax) * 0.5
+            osiz = omax - omin
+            sig = (
+                round(ocen.x, 3), round(ocen.y, 3), round(ocen.z, 3),
+                round(osiz.x, 3), round(osiz.y, 3), round(osiz.z, 3),
+            )
+            if osiz.length > 1e-4:
+                if sig in sig_map:
+                    duplicate_pairs.append(f"{sig_map[sig]} == {o.name}")
+                else:
+                    sig_map[sig] = o.name
         if len(o.data.materials) == 0:
             no_material.append(o.name)
         sx, sy, sz = abs(o.scale.x), abs(o.scale.y), abs(o.scale.z)
@@ -1201,25 +1266,48 @@ def save_calibration_screenshot(out_path, calibration=None):
         "VIEW3D_CENTER": (1.0, 1.0, 1.0, 1.0),
     }
     w, h = img.size[0], img.size[1]
-    pixels = list(img.pixels)
-    for name, pt in targets.items():
-        if not pt:
-            continue
-        sx, sy = pt
-        px_c = int(round(sx - win_left))
-        py_c = (h - 1) - int(round(sy - win_top))
-        r, g, b, a = palette.get(name, (1.0, 1.0, 0.0, 1.0))
-        for d in range(-9, 10):
-            for px, py in ((px_c + d, py_c), (px_c, py_c + d)):
+    if _np is not None:
+        buf = _np.empty(w * h * 4, dtype=_np.float32)
+        img.pixels.foreach_get(buf)
+        px_arr = buf.reshape((h, w, 4))
+        for name, pt in targets.items():
+            if not pt:
+                continue
+            sx, sy = pt
+            px_c = int(round(sx - win_left))
+            py_c = (h - 1) - int(round(sy - win_top))
+            col = _np.array(palette.get(name, (1.0, 1.0, 0.0, 1.0)), dtype=_np.float32)
+            x0, x1 = max(0, px_c - 9), min(w, px_c + 10)
+            y0, y1 = max(0, py_c - 9), min(h, py_c + 10)
+            if 0 <= py_c < h and x0 < x1:
+                px_arr[py_c, x0:x1, :] = col
+            if 0 <= px_c < w and y0 < y1:
+                px_arr[y0:y1, px_c, :] = col
+            for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                px, py = px_c + dx, py_c + dy
+                if 0 <= px < w and 0 <= py < h:
+                    px_arr[py, px, :] = (0.0, 0.0, 0.0, 1.0)
+        img.pixels.foreach_set(buf)
+    else:
+        pixels = list(img.pixels)
+        for name, pt in targets.items():
+            if not pt:
+                continue
+            sx, sy = pt
+            px_c = int(round(sx - win_left))
+            py_c = (h - 1) - int(round(sy - win_top))
+            r, g, b, a = palette.get(name, (1.0, 1.0, 0.0, 1.0))
+            for d in range(-9, 10):
+                for px, py in ((px_c + d, py_c), (px_c, py_c + d)):
+                    if 0 <= px < w and 0 <= py < h:
+                        idx = (py * w + px) * 4
+                        pixels[idx:idx + 4] = [r, g, b, a]
+            for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+                px, py = px_c + dx, py_c + dy
                 if 0 <= px < w and 0 <= py < h:
                     idx = (py * w + px) * 4
-                    pixels[idx:idx + 4] = [r, g, b, a]
-        for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
-            px, py = px_c + dx, py_c + dy
-            if 0 <= px < w and 0 <= py < h:
-                idx = (py * w + px) * 4
-                pixels[idx:idx + 4] = [0.0, 0.0, 0.0, 1.0]
-    img.pixels.foreach_set(pixels)
+                    pixels[idx:idx + 4] = [0.0, 0.0, 0.0, 1.0]
+        img.pixels.foreach_set(pixels)
     img.filepath_raw = out_path
     img.file_format = "PNG"
     img.save()
@@ -1309,11 +1397,12 @@ def _fit_text_ellipsis(font_id, text, max_w):
 
 
 class ViewportHUD:
-    def __init__(self):
-        self.step_label = "Menyiapkan Demo..."
+    def __init__(self, lang="id"):
+        self.lang = str(lang or "id").lower()
+        self.step_label = _tr(self.lang, "preparing")
         self.chapter_prefix = ""
-        self.desc = "Demo Terpandu — Blender"
-        self.shortcut = "SPACE Pause | ESC Stop"
+        self.desc = _tr(self.lang, "default_desc")
+        self.shortcut = _tr(self.lang, "default_shortcut")
         self.progress = 0.0
         self.paused = False
         self.keys = []
@@ -1349,7 +1438,7 @@ class ViewportHUD:
             self._handler = None
 
     def set_chapter(self, idx, total, title):
-        self.chapter_prefix = f"Bab {idx}/{total}: {title}  •  " if title else ""
+        self.chapter_prefix = _tr(self.lang, "chapter_fmt", idx=idx, total=total, title=title) if title else ""
 
     def clear_chapter(self):
         self.chapter_prefix = ""
@@ -1506,7 +1595,7 @@ class ViewportHUD:
             pcol = (0.99, 0.75, 0.14, 1.0) if self.paused else (0.22, 0.74, 0.97, 1.0)
             self._draw_rect(bx, by, bar_w * self.progress, prog_h, pcol)
 
-        badge_text = "PAUSED — SPACE Lanjut" if self.paused else self.shortcut
+        badge_text = _tr(self.lang, "paused_badge") if self.paused else self.shortcut
         blf.size(font_id, int(round(14 * ui_s)))
         sw_txt, _ = blf.dimensions(font_id, badge_text)
         pill_pad = int(round(22 * ui_s))
@@ -1607,10 +1696,10 @@ class ViewportHUD:
 
 
 # ---------------------------------------------------------------------------
-# Reusable Non-Blocking Demo Director (v0.6.0 — Ultra-Detail Multi-Chapter Engine)
+# Reusable Non-Blocking Demo Director (v0.7.0 — Ultra-Detail Multi-Chapter + i18n)
 # ---------------------------------------------------------------------------
 class DemoDirector:
-    def __init__(self, title="Demo Blender", total_steps=10, script_dir=None, default_speed=1.35, front_axis="-Y"):
+    def __init__(self, title="Demo Blender", total_steps=10, script_dir=None, default_speed=1.35, front_axis="-Y", language=None):
         self.title = title
         self.total_steps = max(1, int(total_steps))
         self.front_axis = str(front_axis).strip().upper()
@@ -1618,6 +1707,9 @@ class DemoDirector:
         self.plugin_settings = load_plugin_settings()
         self.opts = parse_cli_options(default_speed=default_speed)
         self.calibration = load_ui_calibration(self.script_dir)
+        # Hormati bahasa dari CLI (--lang) > argumen language > settings.json plugin > default "id"
+        eff_lang = self.opts.get("lang") or language or self.plugin_settings.get("language") or "id"
+        self.lang = str(eff_lang).strip().lower() if str(eff_lang).strip().lower() in ("id", "en") else "id"
         # Hormati speed dari settings.json plugin bila user tidak memberi flag --speed eksplisit di CLI!
         if (not self.opts.get("speed_explicit")) and isinstance(self.plugin_settings.get("speed"), (int, float)):
             self.speed = max(0.3, float(self.plugin_settings["speed"]))
@@ -1628,7 +1720,7 @@ class DemoDirector:
         self.calibrate_out = self.opts["calibrate"]
         self.move_mouse = not self.opts["no_move_mouse"]
 
-        self.hud = ViewportHUD()
+        self.hud = ViewportHUD(lang=self.lang)
         feats = self.plugin_settings.get("features") if isinstance(self.plugin_settings.get("features"), dict) else {}
         if "show_hud" in feats:
             self.hud.show_hud = bool(feats["show_hud"])
@@ -1726,7 +1818,7 @@ class DemoDirector:
         self.max_step_seen = max(self.max_step_seen, i_val)
         self.steps_seen.append(i_val)
         self.hud.set(
-            f"Langkah {idx}/{self.total_steps}",
+            _tr(self.lang, "step_fmt", idx=idx, total=self.total_steps),
             desc,
             shortcut,
             idx / self.total_steps,
@@ -1751,13 +1843,14 @@ class DemoDirector:
         actual = (dur / self.speed) if scale_by_speed else dur
         self.queue.append((max(0.05, actual), on_start, on_tick, bool(scale_by_speed)))
 
-    def add_countdown(self, seconds=3, target=(0.0, 0.0, 0.35), yaw=36.0, pitch=68.0, dist=2.85):
+    def add_countdown(self, seconds=3, target=(0.0, 0.0, 0.35), yaw=None, pitch=68.0, dist=2.85):
+        eff_yaw = front_yaw_deg(self.front_axis, 36.0) if yaw is None else float(yaw)
         for sec in range(seconds, 0, -1):
             def _start(s=sec):
                 self.hud.clear_chapter()
                 self.hud.set(
-                    "Siap merekam...",
-                    f"{self.title} dimulai dalam {s} dtk (SPACE=Pause, →=Skip, ESC=Stop)",
+                    _tr(self.lang, "countdown_lbl"),
+                    _tr(self.lang, "countdown_desc", title=self.title, s=s),
                     f"{s}",
                     0.0,
                     keys=(),
@@ -1766,7 +1859,7 @@ class DemoDirector:
                 maximize_blender_window()
                 if s == seconds:
                     dismiss_splash(move_mouse=self.move_mouse)
-                self.set_orbit_state(target, yaw, pitch, dist)
+                self.set_orbit_state(target, eff_yaw, pitch, dist)
                 if s == 1:
                     self.log_coords()
             self.add_phase(1.0, on_start=_start, scale_by_speed=False)
@@ -1778,7 +1871,7 @@ class DemoDirector:
         def s1_start():
             state["cube"] = bpy.data.objects.get("Cube")
             state["clicked"] = False
-            self.begin_step(step1, "Pilih kubus default di tengah viewport", "Klik Kiri Kubus", keys=(), mouse_btn="LMB")
+            self.begin_step(step1, _tr(self.lang, "intro1_desc"), _tr(self.lang, "intro1_sc"), keys=(), mouse_btn="LMB")
             bpy.ops.object.select_all(action="DESELECT")
             self.mouse_start = get_cursor_pos()
 
@@ -1793,7 +1886,7 @@ class DemoDirector:
                 state["clicked"] = True
 
         def s2_start():
-            self.begin_step(step2, "Hapus kubus default agar ruang kerja bersih", "X → Delete", keys=["X"], mouse_btn=None)
+            self.begin_step(step2, _tr(self.lang, "intro2_desc"), _tr(self.lang, "intro2_sc"), keys=["X"], mouse_btn=None)
             for nm in ("Cube", "Camera", "Light"):
                 o = bpy.data.objects.get(nm)
                 if o:
@@ -1813,6 +1906,7 @@ class DemoDirector:
         def _start():
             exit_edit_mode()
             self.hud.clear_ring()
+            self.hud.target_badge = ""
             state["t0"] = self.cam_state["target"].copy()
             state["y0"] = self.cam_state["yaw"]
             state["p0"] = self.cam_state["pitch"]
@@ -2441,7 +2535,7 @@ class DemoDirector:
         self.add_phase(dur, _start, _tick)
 
     def add_object_transform_phase(self, objs_fn, idx, desc, rot_delta_deg=(0.0, 0.0, 0.0), loc_delta=(0.0, 0.0, 0.0), ping_pong=True, dur=2.2, shortcut="R → Uji Gerak", keys=("R",), mouse_btn="LMB"):
-        """Animasikan rotasi/translasi objek secara halus (misal uji belok roda / buka pintu) lalu kembali rapi jika ping_pong=True."""
+        """Animasikan rotasi/translasi objek secara halus (mendukung EULER & QUATERNION!), lalu kembali rapi jika ping_pong=True."""
         state = {}
 
         def _start():
@@ -2450,7 +2544,9 @@ class DemoDirector:
             objs = _iter_target_objects(objs_fn)
             state["objs"] = objs
             state["loc0"] = [o.location.copy() for o in objs]
-            state["rot0"] = [o.rotation_euler.copy() for o in objs]
+            state["rot_mode"] = [o.rotation_mode for o in objs]
+            state["rot0_e"] = [o.rotation_euler.copy() for o in objs]
+            state["rot0_q"] = [o.rotation_quaternion.copy() for o in objs]
             state["center"] = compute_bounds(objs, include_hidden=True)["center"] if objs else Vector((0.0, 0.0, 0.0))
             select_only(objs)
             self.mouse_start = get_cursor_pos()
@@ -2462,17 +2558,24 @@ class DemoDirector:
             w = math.sin(math.pi * max(0.0, min(1.0, t))) if ping_pong else ease_in_out(t)
             rd = Vector([math.radians(a) for a in rot_delta_deg])
             ld = Vector(loc_delta)
-            for o, l0, r0 in zip(objs, state["loc0"], state["rot0"]):
+            dq = Euler((rd.x * w, rd.y * w, rd.z * w), "XYZ").to_quaternion()
+            for o, l0, rm, r0_e, r0_q in zip(objs, state["loc0"], state["rot_mode"], state["rot0_e"], state["rot0_q"]):
                 o.location = l0 + ld * w
-                o.rotation_euler = Euler((r0.x + rd.x * w, r0.y + rd.y * w, r0.z + rd.z * w), "XYZ")
+                if rm == "QUATERNION":
+                    o.rotation_quaternion = r0_q @ dq
+                else:
+                    o.rotation_euler = Euler((r0_e.x + rd.x * w, r0_e.y + rd.y * w, r0_e.z + rd.z * w), "XYZ")
             sp = project_3d_to_screen(state["center"])
             self.move_mouse_toward(sp, min(1.0, t * 1.3))
             self.hud.set_ring_3d(state["center"], alpha=0.82 * (1.0 - 0.4 * t))
             if t >= 1.0:
                 if ping_pong:
-                    for o, l0, r0 in zip(objs, state["loc0"], state["rot0"]):
+                    for o, l0, rm, r0_e, r0_q in zip(objs, state["loc0"], state["rot_mode"], state["rot0_e"], state["rot0_q"]):
                         o.location = l0
-                        o.rotation_euler = r0
+                        if rm == "QUATERNION":
+                            o.rotation_quaternion = r0_q
+                        else:
+                            o.rotation_euler = r0_e
                 self.hud.clear_ring()
 
         self.add_phase(dur, _start, _tick)
@@ -2517,7 +2620,7 @@ class DemoDirector:
                     assign_material(objs, mat)
                 if state["first_obj"] is not None:
                     self.hud.pulse_click_3d(compute_bounds([state["first_obj"]], include_hidden=True)["center"])
-                self.hud.target_badge = "✓ Material Preview" if switch_to_material_preview else "✓ Material Diterapkan"
+                self.hud.target_badge = "✓ Material Preview" if switch_to_material_preview else _tr(self.lang, "mat_applied")
                 state["applied"] = True
 
         self.add_phase(dur, _start, _tick)
@@ -2595,8 +2698,8 @@ class DemoDirector:
             except Exception as exc:
                 print("[WARN] save failed:", exc, flush=True)
             self.hud.set(
-                f"Selesai {self.total_steps}/{self.total_steps}!",
-                f"{self.title} selesai & disimpan! Silakan hentikan rekaman (OBS / Win+G).",
+                _tr(self.lang, "done_lbl", total=self.total_steps),
+                _tr(self.lang, "done_desc", title=self.title),
                 "DONE",
                 1.0,
                 keys=(),
@@ -2684,7 +2787,7 @@ class DemoDirector:
                     self.cur_dur = max(0.05, self.cur_dur * (old_mult / self._speed_mult))
                     self.cur_start = now - cur_t * self.cur_dur
                 eff = self.speed * self._speed_mult
-                self.hud.show_toast(f"Kecepatan: {eff:.2f}x", duration=1.4)
+                self.hud.show_toast(_tr(self.lang, "speed_toast", eff=eff), duration=1.4)
                 print(f"[SPEED] Kecepatan live diubah ke {eff:.2f}x", flush=True)
                 redraw_all()
         self._prev_up = up_now
@@ -2702,8 +2805,8 @@ class DemoDirector:
             if esc_pressed():
                 self.hud.paused = False
                 self.hud.set(
-                    "Dihentikan (ESC)",
-                    "Demo dihentikan oleh pengguna. Model sementara tetap ada di Blender.",
+                    _tr(self.lang, "stopped_lbl"),
+                    _tr(self.lang, "stopped_desc"),
                     "ESC",
                     self.hud.progress,
                     keys=["ESC"],

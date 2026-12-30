@@ -55,15 +55,15 @@ Semua gambar berikut dihasilkan secara prosedural langsung di Blender 5.3 melalu
       <ul>
         <li>Jalan otomatis sebagai <strong>Sidecar Panel</strong> Antigravity <em>dan</em> server mandiri (<code>http://127.0.0.1:24280</code>) via shortcut Desktop / <a href="./Buka%20Pengaturan.bat">Buka Pengaturan.bat</a>.</li>
         <li>Pilih preset <strong>Low / Medium / High / Ultra</strong> satu klik, slider kecepatan (<code>0.5×–3.0×</code>), GPU backend (<code>OpenGL</code>/<code>Vulkan</code>), bahasa HUD (<code>ID</code>/<code>EN</code>), serta <strong>9 sakelar fitur</strong>.</li>
-        <li><strong>Galeri Demo Lokal:</strong> pratinjau multi-sudut di Lightbox zoom, tombol <strong>Cek Headless</strong> di background, <strong>Jalankan Demo</strong>, <strong>Kalibrasi UI</strong>, &amp; <strong>Buka Folder</strong>.</li>
+        <li><strong>Galeri Demo Lokal:</strong> pratinjau multi-sudut di Lightbox zoom, tombol <strong>Cek Headless</strong>, <strong>Export GLB</strong> (glTF 2.0 Y-up), <strong>Salin Prompt</strong>, cek update GitHub otomatis, <strong>Kalibrasi UI</strong>, &amp; <strong>Buka Folder</strong>.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>Core Engine v0.6.2 &amp; PBR v0.4.0</h3>
+      <h3>Core Engine v0.7.0 &amp; PBR v0.5.0</h3>
       <ul>
-        <li>Proyeksi kursor 3D &amp; tombol UI Blender sadar <strong>Per-Monitor DPI v2</strong> (1080p/1440p/4K) dengan <strong>PID-exact Win32 window matching</strong>.</li>
+        <li>Proyeksi kursor 3D &amp; tombol UI Blender sadar <strong>Per-Monitor DPI v2</strong> (1080p/1440p/4K), dukungan <strong>i18n HUD (ID/EN)</strong>, rotasi <code>QUATERNION</code> &amp; <code>EULER</code>, serta NumPy calibration &amp; O(N) audit.</li>
         <li>Animasi lengkap: Scale Reveal (<code>click_each</code>), Slide Assembly, Mesh Build per-face, Tube/Curve, Modifier Ramp, Boolean Multi-Cutter, <strong>Real Edit Mode</strong>, Uji Mekanis, Wireframe, PBR Bertahap, Studio 4-Lampu, &amp; Orbit 360°.</li>
-        <li>Library PBR prosedural: kayu, logam, cat mobil clearcoat + orange-peel, kaca EEVEE 5.x (<code>thin</code>/<code>solid</code>), karet, plastik grain, kain, kulit, beton, keramik, &amp; emisi.</li>
+        <li>Library PBR <code>v0.5.0</code>: kayu, logam (termasuk <code>brushed_aluminum</code> &amp; <code>brushed_steel</code>), <strong>serat karbon twill</strong> (<code>make_carbon_fiber</code>), cat mobil clearcoat + orange-peel + <code>metallic_flakes</code>, kaca EEVEE 5.x, karet, plastik grain, kain, kulit, beton, keramik, &amp; emisi.</li>
       </ul>
     </td>
   </tr>
@@ -91,7 +91,7 @@ flowchart LR
     R --> CFG
     R --> GEN["Generasi model_geometry.py & model_demo.py"]
     GEN --> QA["Headless-First QA (run_headless_check.py + Contact Sheet)"]
-    QA -->|"[AUDIT] PASS"| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.6.2)"]
+    QA -->|"[AUDIT] PASS"| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.7.0)"]
     OUT --> BL["Blender 4.x / 5.x + Win32 Cursor & HUD + .blend"]
 ```
 
@@ -212,13 +212,14 @@ agy-blender-demo/
 │       └── ui.html                          # Antarmuka host-native Blender Demo Studio
 └── skills/
     └── blender-guided-demo/
-        ├── SKILL.md                         # Panduan workflow engine v0.6.2
+        ├── SKILL.md                         # Panduan workflow engine v0.7.0
         ├── references/blender5-notes.md
         ├── scripts/
-        │   ├── blender_demo_core.py         # Core engine v0.6.2
-        │   ├── blender_demo_materials.py    # Library PBR v0.4.0
+        │   ├── blender_demo_core.py         # Core engine v0.7.0 (i18n ID/EN, Quaternion, NumPy)
+        │   ├── blender_demo_materials.py    # Library PBR v0.5.0 (Carbon, Brushed, Flakes)
         │   ├── Jalankan Demo.bat            # Launcher portabel tiap proyek demo
-        │   └── run_headless_check.py        # Runner QA headless ketat
+        │   ├── run_headless_check.py        # Runner QA headless ketat
+        │   └── export_glb.py                # Exporter glTF 2.0 (.glb) headless Y-up
         └── templates/
             ├── model_geometry_template.py
             ├── model_demo_template.py
@@ -231,10 +232,10 @@ agy-blender-demo/
 
 - [x] Engine multi-bab `Low / Medium / High / Ultra` hingga 120+ langkah + real Edit Mode
 - [x] Panel **Blender Demo Studio** dual-mode (Sidecar + Standalone browser) dengan shortcut Desktop & auto-start
-- [x] Galeri multi-sudut Lightbox & tombol **Cek Headless** langsung dari UI Studio
-- [x] CI GitHub Actions otomatis (validasi JSON, JS, Python, PowerShell AST, & Studio API smoke test)
-- [ ] Ekspor otomatis GLB + turntable Cycles HQ opsional dari Galeri Demo Studio
-- [ ] Preset kamera sinematik tambahan & mode subtitle multi-bahasa (ID/EN) untuk perekaman YouTube
+- [x] Galeri multi-sudut Lightbox, tombol **Cek Headless**, **Export GLB** 1-klik, **Salin Prompt**, & cek update GitHub otomatis
+- [x] CI GitHub Actions otomatis (validasi JSON, JS, Python, PowerShell AST, & Studio API smoke test — Node 24 native)
+- [ ] Render turntable Cycles HQ (4K) opsional langsung dari Galeri Demo Studio
+- [ ] Ekspor file subtitle `.srt` otomatis per langkah demo untuk perekaman YouTube
 
 ---
 

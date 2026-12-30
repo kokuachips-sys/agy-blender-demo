@@ -2,6 +2,25 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.7.0] — 2026-12-30
+
+### Added
+- **Dukungan Bahasa HUD Bilingual (`id` / `en`) Penuh** di `blender_demo_core.py`: `DemoDirector` dan `ViewportHUD` kini membaca `language` dari `agy-blender-demo.settings.json` (plus override `--lang=en|id`), menerjemahkan label Langkah/Step, Bab/Chapter, hitungan mundur, PAUSED, toast kecepatan, langkah intro hapus kubus, & banner selesai.
+- **PBR Material Library `v0.5.0`** (`blender_demo_materials.py`):
+  - `make_carbon_fiber()` (serat karbon 2×2 twill diagonal + roughness map + clearcoat glossy).
+  - Preset logam anisotropic `brushed_aluminum` & `brushed_steel` dengan opsi `brushed_axis` (`X`/`Y`/`Z`).
+  - Opsi `metallic_flakes` & `flake_scale` pada `make_car_paint()` menggunakan Voronoi micro-flake realistis.
+- **Export GLB (glTF 2.0) 1-Klik di Galeri Demo Studio** (`POST /api/projects/export-glb` + `export_glb.py`): mengekspor `.glb` Y-up bersih (menyingkirkan `Studio` & `Cutter_*` tersembunyi, menerapkan modifier) secara headless + badge ukuran `.glb` di kartu proyek.
+- **Cek Update GitHub Otomatis (`GET /api/update-check`)** di header **Blender Demo Studio** (read-only, cache 10 menit, aman saat offline) + tombol **`Salin Prompt`** untuk menyalin prompt Antigravity sesuai preset & fitur aktif.
+
+### Fixed & Improved
+- **`add_countdown()`** kini otomatis memakai `front_yaw_deg(self.front_axis, 36.0)` saat `yaw=None` (aman untuk model `front_axis="+Y"`).
+- **`add_camera_glide()`** kini membersihkan `target_badge` sisa (`✓ Material Preview` / `✓ Rendered`) agar tidak melayang saat transisi kamera.
+- **`add_object_transform_phase()`** kini mendukung penuh objek bermode rotasi `QUATERNION` maupun `EULER` (termasuk pemulihan `ping_pong=True`).
+- **Optimasi performa:** `audit_scene_geometry()` kini O(N) tanpa memanggil `view_layer.update()` berulang di dalam loop objek; `save_calibration_screenshot()` kini memakai NumPy vectorized (<30 ms di 4K).
+- **`run_headless_check.py`** kini juga memverifikasi timeline tidak kosong dan tidak ada objek `CURVE` yang tertinggal setengah tumbuh (`bevel_factor_end < 0.99`).
+- **GitHub Actions CI (`ci.yml`)** diperbarui ke `actions/checkout@v7`, `setup-node@v7`, `setup-python@v7` (bebas warning Node 20 deprecated) serta menguji endpoint baru `v0.7.0`.
+
 ## [0.6.2] — 2026-12-30
 
 ### Added

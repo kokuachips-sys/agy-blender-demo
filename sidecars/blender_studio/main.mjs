@@ -140,7 +140,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.6.2' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.7.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -495,6 +495,25 @@ function scanProjects(outputDir) {
     };
     extraRenders.sort((a, b) => (renderRank(a) - renderRank(b)) || a.localeCompare(b));
 
+    // Detect exported .glb file (exports/<slug>.glb or root *.glb)
+    let glbFile = null;
+    let glbSizeMb = null;
+    const glbCandidates = [
+      `exports/${slug}.glb`,
+      `${slug}.glb`,
+    ];
+    for (const rel of glbCandidates) {
+      const gp = path.join(pDir, rel);
+      if (existsSync(gp)) {
+        try {
+          const st = statSync(gp);
+          glbFile = rel;
+          glbSizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
+          break;
+        } catch {}
+      }
+    }
+
     // Infer tier badge from step count
     let inferredTier = null;
     if (typeof totalSteps === 'number') {
@@ -514,6 +533,8 @@ function scanProjects(outputDir) {
       has_bat: hasBat,
       blend_file: blendFile,
       blend_size_mb: blendSizeMb,
+      glb_file: glbFile,
+      glb_size_mb: glbSizeMb,
       dims_pass: dimsPass,
       dims_count: dimsCount,
       preview_file: previewFile,
@@ -540,7 +561,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.6.2',
+      version: PLUGIN_META.version || '0.7.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -816,6 +837,171 @@ async function handleCheckProject(data) {
   }
 }
 
+const activeGlbExports = new Set();
+
+async function handleExportGlb(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const slug = String(data.project).trim();
+  if (activeGlbExports.has(slug)) {
+    return { status: 409, body: { ok: false, error: `Ekspor GLB untuk "${slug}" sedang berjalan.` } };
+  }
+
+  let blendPath = null;
+  try {
+    const f = readdirSync(pDir).find((nm) => nm.toLowerCase().endsWith('.blend'));
+    if (f) blendPath = path.join(pDir, f);
+  } catch {}
+  if (!blendPath) {
+    return { status: 404, body: { ok: false, error: 'File .blend belum tersedia di proyek ini. Jalankan Cek Headless atau demo terlebih dahulu.' } };
+  }
+
+  const blender = detectBlender(settings.blender_exe, false);
+  if (!blender.found || !blender.exe) {
+    return { status: 400, body: { ok: false, error: 'Blender tidak ditemukan. Atur lokasi blender.exe terlebih dahulu.' } };
+  }
+
+  const exportScript = path.join(PLUGIN_ROOT, 'skills', 'blender-guided-demo', 'scripts', 'export_glb.py');
+  if (!existsSync(exportScript)) {
+    return { status: 500, body: { ok: false, error: 'Script export_glb.py tidak ditemukan di plugin.' } };
+  }
+
+  const relOut = `exports/${slug}.glb`;
+  const outGlb = path.join(pDir, 'exports', `${slug}.glb`);
+  const args = ['--background', '--factory-startup'];
+  if (settings.gpu_backend === 'opengl') {
+    args.push('--gpu-backend', 'opengl');
+  }
+  args.push('--python', exportScript, '--', blendPath, outGlb);
+
+  activeGlbExports.add(slug);
+  const startedAt = Date.now();
+  try {
+    const runResult = await new Promise((resolve) => {
+      execFile(
+        blender.exe,
+        args,
+        {
+          cwd: pDir,
+          timeout: 150000,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        },
+        (error, stdout, stderr) => {
+          resolve({
+            exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+            stdout: String(stdout || ''),
+            stderr: String(stderr || ''),
+          });
+        },
+      );
+    });
+
+    const durationS = Math.round(((Date.now() - startedAt) / 1000) * 10) / 10;
+    const combined = `${runResult.stdout}\n${runResult.stderr}`;
+    const okLine = combined.split(/\r?\n/).find((l) => l.includes('[GLB_EXPORT] OK')) || '';
+    const exported = runResult.exitCode === 0 && Boolean(okLine) && existsSync(outGlb);
+    if (!exported) {
+      const failLine = combined.split(/\r?\n/).find((l) => l.includes('[GLB_EXPORT] FAILED')) || `Exit code ${runResult.exitCode}`;
+      return { status: 500, body: { ok: false, exported: false, duration_s: durationS, error: failLine.trim() } };
+    }
+
+    const st = statSync(outGlb);
+    const glbSizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
+    const objsMatch = okLine.match(/objs=(\d+)/);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        project: slug,
+        exported: true,
+        glb_file: relOut,
+        glb_path: outGlb,
+        glb_size_mb: glbSizeMb,
+        objects_count: objsMatch ? Number(objsMatch[1]) : null,
+        duration_s: durationS,
+      },
+    };
+  } finally {
+    activeGlbExports.delete(slug);
+  }
+}
+
+function compareSemver(a, b) {
+  const pa = String(a || '0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length, 3); i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  return 0;
+}
+
+const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
+let updateCache = { checkedAt: 0, data: null };
+
+async function handleUpdateCheck(force = false) {
+  const currentVersion = String(PLUGIN_META.version || '0.7.0').replace(/^v/i, '');
+  const now = Date.now();
+  if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
+    return { status: 200, body: updateCache.data };
+  }
+
+  try {
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases/latest`, {
+      headers: {
+        'User-Agent': `agy-blender-demo/${currentVersion}`,
+        Accept: 'application/vnd.github+json',
+      },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          offline: true,
+          current_version: currentVersion,
+          latest_version: currentVersion,
+          update_available: false,
+          release_url: `https://github.com/${GITHUB_REPO_SLUG}/releases`,
+        },
+      };
+    }
+    const rel = await res.json();
+    const latestVersion = String(rel.tag_name || currentVersion).replace(/^v/i, '');
+    const data = {
+      ok: true,
+      offline: false,
+      current_version: currentVersion,
+      latest_version: latestVersion,
+      update_available: compareSemver(latestVersion, currentVersion) > 0,
+      release_name: rel.name || `v${latestVersion}`,
+      release_url: rel.html_url || `https://github.com/${GITHUB_REPO_SLUG}/releases`,
+      published_at: rel.published_at || null,
+    };
+    updateCache = { checkedAt: now, data };
+    return { status: 200, body: data };
+  } catch {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        offline: true,
+        current_version: currentVersion,
+        latest_version: currentVersion,
+        update_available: false,
+        release_url: `https://github.com/${GITHUB_REPO_SLUG}/releases`,
+      },
+    };
+  }
+}
+
 function handleOpenFolder(data) {
   const settings = loadSettings();
   const outDir = resolveOutputDir(settings);
@@ -888,7 +1074,9 @@ async function startSidecarMode() {
   app.api('/api/preset', (data) => jsonRes(handleApplyPreset(data)), 'POST');
   app.api('/api/reset', () => jsonRes(handleResetSettings()), 'POST');
   app.api('/api/project-preview', (data) => jsonRes(handleProjectPreviewJson(data)), 'POST');
+  app.api('/api/update-check', async () => jsonRes(await handleUpdateCheck(false)), 'GET');
   app.api('/api/projects/check', async (data) => jsonRes(await handleCheckProject(data)), 'POST');
+  app.api('/api/projects/export-glb', async (data) => jsonRes(await handleExportGlb(data)), 'POST');
   app.api('/api/projects/launch', (data) => jsonRes(handleLaunchProject(data)), 'POST');
   app.api('/api/projects/open-folder', (data) => jsonRes(handleOpenFolder(data)), 'POST');
 
@@ -961,7 +1149,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.6.2',
+            version: PLUGIN_META.version || '0.7.0',
             port,
           },
         });
@@ -1026,8 +1214,14 @@ function startStandaloneHttp() {
         res.end(readFileSync(resolved.full));
         return;
       }
+      if (method === 'GET' && pathname === '/api/update-check') {
+        return sendJson(await handleUpdateCheck(u.searchParams.get('force') === '1'));
+      }
       if (method === 'POST' && pathname === '/api/projects/check') {
         return sendJson(await handleCheckProject(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/projects/export-glb') {
+        return sendJson(await handleExportGlb(await readRequestJson(req)));
       }
       if (method === 'POST' && pathname === '/api/projects/launch') {
         return sendJson(handleLaunchProject(await readRequestJson(req)));
@@ -1059,7 +1253,7 @@ function startStandaloneHttp() {
   server.listen(port, host, () => {
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.6.2'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.7.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

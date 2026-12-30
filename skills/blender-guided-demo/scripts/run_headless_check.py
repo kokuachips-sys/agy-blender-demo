@@ -59,6 +59,9 @@ def main():
     director.move_mouse = False
     director.save_shot = None
     director.build_timeline()
+    if not director.queue:
+        print("[CHECK] FAILED — timeline kosong (0 phases)!", flush=True)
+        sys.exit(1)
 
     print(f"[CHECK] Running {director_cls.__name__} ({len(director.queue)} phases, core v{core.CORE_VERSION})...", flush=True)
     for i, entry in enumerate(director.queue):
@@ -103,6 +106,15 @@ def main():
         ]
         if hidden_real:
             print(f"[CHECK] FAILED — objek model masih tersembunyi di akhir demo: {hidden_real}", flush=True)
+            sys.exit(1)
+        half_curves = [
+            o.name for o in col.all_objects
+            if o.type == "CURVE"
+            and not o.hide_viewport
+            and float(getattr(o.data, "bevel_factor_end", 1.0)) < 0.99
+        ]
+        if half_curves:
+            print(f"[CHECK] FAILED — kurva CURVE tertinggal setengah tumbuh (bevel_factor_end < 0.99): {half_curves}", flush=True)
             sys.exit(1)
 
     report = core.audit_scene_geometry(col)
