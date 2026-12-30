@@ -954,7 +954,7 @@ def _generate_demo_script(plan):
     title_lit = json.dumps(plan.get("title", "Demo Model .blend"), ensure_ascii=False)
     header = (
         f'"""\n'
-        f'model_demo.py — Demo modeling 3D terpandu otomatis dari file .blend pengguna (agy-blender-demo v0.11.0).\n'
+        f'model_demo.py — Demo modeling 3D terpandu otomatis dari file .blend pengguna (agy-blender-demo v0.12.0).\n'
         f'100% portabel: memuat geometri, tekstur packed, Armature/pose, UV, modifier & material asli (DATA/OBJECT).\n'
         f'"""\n'
         f'demo_title = {title_lit}\n'

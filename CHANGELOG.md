@@ -2,6 +2,24 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.12.0] — 2026-12-30
+
+### Added
+- **Pemutar Video `Putar MP4` In-Browser + Mode Vertikal `9:16` Shorts/TikTok/Reels:**
+  - `GET /api/video?project=<slug>` dengan dukungan HTTP `206 Partial Content` (`Range` scrubbing mulus) dan `POST /api/project-video` (fallback Sidecar) + `<video controls autoplay loop>` langsung di Lightbox Blender Demo Studio.
+  - Perbaikan rumus FOV *portrait* `sensor_fit="AUTO"` di `render_turntable.py` agar format vertikal **`9:16` (`720×1280`)** pas presisi tanpa terpotong.
+- **Bar Pencarian, Filter Cepat & Pemilih Preset Kualitas Render di Galeri Studio:**
+  - Cari demo secara real-time + filter chip (`Semua`, `Import .blend`, `Ultra`, `Punya MP4`, `Punya GLB`).
+  - Pilihan kualitas `Render HQ` (`720p Cepat 24s` / `1080p Standar 48s` / `4K Hero 96s`) & `Turntable MP4` (`16:9 HD` / `9:16 Shorts·TikTok` / `16:9 1080p 30fps`).
+  - Auto-refresh kartu proyek setelah `Cek Headless` agar tombol `Export GLB`, `Render HQ`, & `Turntable MP4` langsung terbuka bila `*_hasil.blend` baru terbentuk.
+- **Live Broadcast Timer di HUD Viewport (`blender_demo_core.py` `v0.12.0`):** menampilkan waktu berjalan & estimasi total durasi (`MM:SS / MM:SS`) secara dinamis (menyesuaikan kecepatan live `↑`/`↓`) di samping pill shortcut.
+- **Proteksi Keamanan CSRF Cross-Origin & Host Guard (`main.mjs`):** menolak header `Host` non-loopback dan `Origin` lintas-situs (`HTTP 403`) pada seluruh endpoint mutasi, lengkap dengan uji otomatis di GitHub Actions CI (`ci.yml`).
+
+### Fixed
+- **Persistent Background Launch (`Win32_Process.Create`) di `install.ps1`, `setup-desktop-autostart.ps1`, & self-updater `main.mjs`:** mencegah server background Studio ikut mati oleh Windows Job Object saat installer dijalankan dari terminal/agent otomatis.
+- **Pembersihan Ring & Ripple saat `ESC` (`DemoDirector.stop()`):** cincin sorot 3D & ripple klik langsung hilang bersih saat demo dihentikan mendadak.
+- **Sinkronisasi Referensi & Template (`v0.12.0`):** pembaruan `model_geometry_template.py`, `model_demo_template.py`, dan `references/blender5-notes.md`.
+
 ## [0.11.0] — 2026-12-30
 
 ### Added

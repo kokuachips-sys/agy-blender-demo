@@ -13,7 +13,7 @@ description: >-
   Blender.
 ---
 
-# Blender Guided Demo (Plugin & Engine v0.11.0)
+# Blender Guided Demo (Plugin & Engine v0.12.0)
 
 Create a self-contained, single-folder, Windows-portable Blender guided modeling
 demo — from quick 12-step props to Ultra-Detail 80–120+ step multi-chapter
@@ -23,7 +23,7 @@ required to run).
 
 ## Skill Assets
 
-- Core engine (`v0.11.0`): [blender_demo_core.py](./scripts/blender_demo_core.py)
+- Core engine (`v0.12.0`): [blender_demo_core.py](./scripts/blender_demo_core.py)
 - PBR material library (`v0.5.0`): [blender_demo_materials.py](./scripts/blender_demo_materials.py)
 - Portable launcher: [Jalankan Demo.bat](./scripts/Jalankan%20Demo.bat)
 - Headless QA & subtitle runner: [run_headless_check.py](./scripts/run_headless_check.py)
@@ -48,7 +48,7 @@ Before authoring a demo, inspect `%USERPROFILE%\.gemini\config\agy-blender-demo.
 | **`high`** | 50–75 | 60–85 | 5–6 | 3–4× | 4 stages | Staged | ~3–4 min |
 | **`ultra`** | 80–120+ | 80–140 | 6–8 | 4–6× | 5–6 stages | 4-step staged | ~4.5–7 min |
 
-At runtime inside Blender, `blender_demo_core.py` (`v0.11.0`) automatically reads
+At runtime inside Blender, `blender_demo_core.py` (`v0.12.0`) automatically reads
 `speed`, `language` (`id` / `en`), `features.show_hud`, and `features.show_screencast` from
 `agy-blender-demo.settings.json`, plus 3-tier UI calibration (`DEFAULT` ← global PC `~/.gemini/config/agy-blender-demo.ui_calibration.json` ← project-local `ui_calibration.json`), and supports `--export-srt` to output YouTube `.srt` subtitles & chapter timestamps!
 

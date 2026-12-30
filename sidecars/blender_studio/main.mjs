@@ -1,5 +1,6 @@
 import {
   copyFileSync,
+  createReadStream,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -169,7 +170,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.11.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.12.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -574,7 +575,7 @@ function scanProjects(outputDir) {
       } catch {}
     }
     const isImported = existsSync(path.join(pDir, 'import_plan.json'));
-    const currentPluginVer = String(PLUGIN_META.version || '0.11.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.12.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -631,7 +632,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.11.0',
+      version: PLUGIN_META.version || '0.12.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -901,6 +902,7 @@ async function handleCheckProject(data) {
         audit_line: auditLine,
         error_line: passed ? '' : (checkFailLine || (runResult.timedOut ? 'Timeout melebihi 150 detik' : `Exit code ${runResult.exitCode}`)),
         output_tail: lines.slice(-12),
+        projects: scanProjects(outDir),
       },
     };
   } finally {
@@ -1014,7 +1016,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.11.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.12.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1194,7 +1196,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.11.0'),
+      plugin_version: String(PLUGIN_META.version || '0.12.0'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1519,6 +1521,34 @@ function handleGetProjectChapters(data) {
   };
 }
 
+function handleProjectVideoJson(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const slug = String(data.project).trim();
+  const mp4Path = path.join(pDir, 'exports', `${slug}_turntable.mp4`);
+  if (!existsSync(mp4Path)) {
+    return { status: 404, body: { ok: false, error: 'Video Turntable MP4 belum tersedia.' } };
+  }
+  const st = statSync(mp4Path);
+  if (st.size > 25 * 1024 * 1024) {
+    return { status: 413, body: { ok: false, error: 'File MP4 melebihi 25 MB untuk mode inline sidecar — buka langsung di Folder.' } };
+  }
+  const b64 = readFileSync(mp4Path).toString('base64');
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      mime: 'video/mp4',
+      size_mb: Math.round((st.size / (1024 * 1024)) * 100) / 100,
+      dataUrl: `data:video/mp4;base64,${b64}`,
+    },
+  };
+}
+
 function handleDeleteProject(data) {
   if (data?.confirm !== true) {
     return { status: 400, body: { ok: false, error: 'Konfirmasi hapus (confirm: true) diperlukan.' } };
@@ -1636,7 +1666,7 @@ async function handleUpdateApply(data) {
       const installedMain = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'agy-blender-demo', 'sidecars', 'blender_studio', 'main.mjs');
       const nodeEsc = process.execPath.replace(/'/g, "''");
       const mainEsc = installedMain.replace(/'/g, "''");
-      const restartCmd = `Start-Sleep -Milliseconds 650; Stop-Process -Id ${process.pid} -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 350; Start-Process -FilePath '${nodeEsc}' -ArgumentList '"${mainEsc}" --standalone' -WindowStyle Hidden`;
+      const restartCmd = `Start-Sleep -Milliseconds 650; Stop-Process -Id ${process.pid} -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 350; $c = '"${nodeEsc}" "${mainEsc}" --standalone'; try { $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $c } -ErrorAction Stop; if ($r.ReturnValue -ne 0) { throw 'wmi' } } catch { Start-Process -FilePath '${nodeEsc}' -ArgumentList '"${mainEsc}" --standalone' -WindowStyle Hidden }`;
       try {
         const helper = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', restartCmd], {
           detached: true,
@@ -1917,6 +1947,7 @@ async function startSidecarMode() {
   app.api('/api/preset', (data) => jsonRes(handleApplyPreset(data)), 'POST');
   app.api('/api/reset', () => jsonRes(handleResetSettings()), 'POST');
   app.api('/api/project-preview', (data) => jsonRes(handleProjectPreviewJson(data)), 'POST');
+  app.api('/api/project-video', (data) => jsonRes(handleProjectVideoJson(data)), 'POST');
   app.api('/api/calibration', () => jsonRes(handleGetCalibration()), 'GET');
   app.api('/api/calibration', (data) => jsonRes(handlePutCalibration(data)), 'PUT');
   app.api('/api/calibration/reset', () => jsonRes(handleResetCalibration()), 'POST');
@@ -1992,6 +2023,19 @@ function startStandaloneHttp() {
       res.end(body);
     };
 
+    // Proteksi lokal CSRF & DNS-rebinding: tolak Host non-loopback & Origin lintas-situs pada mutasi
+    const hostHdr = String(req.headers.host || '').toLowerCase();
+    const allowedHosts = new Set([`${host}:${port}`, `localhost:${port}`, host, 'localhost']);
+    if (hostHdr && !allowedHosts.has(hostHdr)) {
+      return sendJson({ status: 403, body: { ok: false, error: 'Host header tidak diizinkan.' } });
+    }
+    if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)) {
+      const originHdr = String(req.headers.origin || '').toLowerCase();
+      if (originHdr && originHdr !== `http://${host}:${port}` && originHdr !== `http://localhost:${port}`) {
+        return sendJson({ status: 403, body: { ok: false, error: 'Cross-origin request ditolak oleh proteksi CSRF lokal.' } });
+      }
+    }
+
     try {
       if (method === 'GET' && pathname === '/') {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -2004,7 +2048,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.11.0',
+            version: PLUGIN_META.version || '0.12.0',
             port,
           },
         });
@@ -2056,6 +2100,44 @@ function startStandaloneHttp() {
       }
       if (method === 'POST' && pathname === '/api/project-preview') {
         return sendJson(handleProjectPreviewJson(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/project-video') {
+        return sendJson(handleProjectVideoJson(await readRequestJson(req)));
+      }
+      if (method === 'GET' && pathname === '/api/video') {
+        const settings = loadSettings();
+        const outDir = resolveOutputDir(settings);
+        const slug = String(u.searchParams.get('project') || '').trim();
+        const pDir = resolveSafeProjectDir(outDir, slug);
+        if (!pDir) return sendJson({ status: 400, body: { ok: false, error: 'Invalid project' } });
+        const mp4Path = path.join(pDir, 'exports', `${slug}_turntable.mp4`);
+        if (!existsSync(mp4Path)) return sendJson({ status: 404, body: { ok: false, error: 'Video MP4 tidak ditemukan.' } });
+        const st = statSync(mp4Path);
+        const total = st.size;
+        const range = req.headers.range;
+        if (range) {
+          const m = String(range).match(/bytes=(\d*)-(\d*)/);
+          const start = m && m[1] ? Math.min(total - 1, parseInt(m[1], 10)) : 0;
+          const end = m && m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
+          const chunkSize = Math.max(1, end - start + 1);
+          res.writeHead(206, {
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Length': chunkSize,
+            'Content-Type': 'video/mp4',
+            'Cache-Control': 'no-cache',
+          });
+          createReadStream(mp4Path, { start, end }).pipe(res);
+          return;
+        }
+        res.writeHead(200, {
+          'Accept-Ranges': 'bytes',
+          'Content-Length': total,
+          'Content-Type': 'video/mp4',
+          'Cache-Control': 'no-cache',
+        });
+        createReadStream(mp4Path).pipe(res);
+        return;
       }
       if (method === 'GET' && pathname === '/api/preview') {
         const settings = loadSettings();
@@ -2145,7 +2227,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.11.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.12.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

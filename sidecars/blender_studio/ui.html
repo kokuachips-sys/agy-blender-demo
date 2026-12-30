@@ -761,11 +761,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.11.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.12.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.11.0 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.12.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -801,7 +801,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.11.0 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.12.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -958,6 +958,37 @@
         </div>
         <div id="importStatusBox" style="margin-top:10px;display:none;"></div>
       </div>
+
+      <!-- Gallery Filter & Render Quality Bar -->
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px;padding:10px 12px;border-radius:var(--r-md);background:var(--bd-bg);border:1px solid var(--bd-border);">
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:1;min-width:220px;">
+          <input type="text" class="text-input" id="gallerySearch" placeholder="Cari proyek demo…" style="max-width:210px;padding:6px 10px;font-size:12px;" />
+          <div class="speed-chips" id="galleryFilters">
+            <button type="button" class="chip-btn active" data-gfilter="all">Semua</button>
+            <button type="button" class="chip-btn" data-gfilter="imported">Import .blend</button>
+            <button type="button" class="chip-btn" data-gfilter="ultra">Ultra</button>
+            <button type="button" class="chip-btn" data-gfilter="mp4">Punya MP4</button>
+            <button type="button" class="chip-btn" data-gfilter="glb">Punya GLB</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:11.5px;color:var(--bd-fg-muted);">
+          <label style="display:inline-flex;align-items:center;gap:4px;">HQ:
+            <select class="text-input" id="hqPresetSel" style="padding:4px 8px;font-size:11.5px;width:auto;">
+              <option value="1280x720|24">720p Cepat (24s)</option>
+              <option value="1920x1080|48" selected>1080p Standar (48s)</option>
+              <option value="3840x2160|96">4K Hero (96s)</option>
+            </select>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:4px;">MP4:
+            <select class="text-input" id="ttPresetSel" style="padding:4px 8px;font-size:11.5px;width:auto;">
+              <option value="1280x720|72|24|16" selected>16:9 HD (72f · 24fps)</option>
+              <option value="720x1280|72|24|16">9:16 Shorts/TikTok (72f)</option>
+              <option value="1920x1080|96|30|16">16:9 1080p (96f · 30fps)</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
       <div id="projectList"></div>
     </section>
   </section>
@@ -1049,6 +1080,7 @@
     </div>
     <div class="lightbox-tabs" id="lightboxTabs"></div>
     <img id="lightboxImg" alt="Pratinjau Render" />
+    <video id="lightboxVideo" controls autoplay loop muted playsinline style="display:none;max-width:90vw;max-height:78vh;border-radius:var(--r-sm);background:#000;"></video>
   </div>
 </div>
 
@@ -1083,6 +1115,8 @@
     hqResults: new Map(),
     turntableSlugs: new Set(),
     turntableResults: new Map(),
+    galleryQuery: '',
+    galleryFilter: 'all',
     confirmUpdate: false,
     calibration: null,
     previewCache: new Map(),
@@ -1139,7 +1173,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.11.0');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.12.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1297,6 +1331,11 @@
     const titleEl = document.getElementById('lightboxTitle');
     const tabsEl = document.getElementById('lightboxTabs');
     const imgEl = document.getElementById('lightboxImg');
+    const vidEl = document.getElementById('lightboxVideo');
+    vidEl.pause();
+    vidEl.removeAttribute('src');
+    vidEl.style.display = 'none';
+    imgEl.style.display = 'block';
 
     const loadActive = async (rel) => {
       activeFile = rel;
@@ -1322,6 +1361,30 @@
     await loadActive(activeFile);
   }
 
+  async function openVideoLightbox(project) {
+    const lb = document.getElementById('lightbox');
+    const titleEl = document.getElementById('lightboxTitle');
+    const tabsEl = document.getElementById('lightboxTabs');
+    const imgEl = document.getElementById('lightboxImg');
+    const vidEl = document.getElementById('lightboxVideo');
+    tabsEl.innerHTML = '';
+    imgEl.style.display = 'none';
+    vidEl.style.display = 'block';
+    titleEl.textContent = project.title + ' — Turntable 360° MP4';
+    lb.classList.add('open');
+    try {
+      if (window.sidecar && typeof window.sidecar.fetch === 'function') {
+        const res = await api('/api/project-video', 'POST', { project: project.slug });
+        vidEl.src = res.dataUrl;
+      } else {
+        vidEl.src = '/api/video?project=' + encodeURIComponent(project.slug) + '&t=' + Date.now();
+      }
+      vidEl.play().catch(() => {});
+    } catch (err) {
+      showToast('Gagal memutar MP4: ' + err.message, 'err');
+    }
+  }
+
   async function hydratePreview(project, imgWrap) {
     if (!project.preview_file) return;
     try {
@@ -1339,20 +1402,39 @@
 
   function renderProjects() {
     const list = document.getElementById('projectList');
-    const projects = state.overview?.projects || [];
+    const allProjects = state.overview?.projects || [];
     const syncAllBtn = document.getElementById('btnSyncAllRuntime');
-    const outdatedCount = projects.filter((p) => p.core_outdated).length;
+    const outdatedCount = allProjects.filter((p) => p.core_outdated).length;
     if (outdatedCount > 0) {
       syncAllBtn.style.display = 'inline-flex';
       syncAllBtn.textContent = `Update Engine Semua Demo (${outdatedCount})`;
     } else {
       syncAllBtn.style.display = 'none';
     }
-    if (!projects.length) {
+    if (!allProjects.length) {
       list.innerHTML = `
         <div style="padding:20px;text-align:center;color:var(--bd-fg-muted);border:1px dashed var(--bd-card-border);border-radius:var(--r-md);">
           Belum ada proyek demo Blender di folder output.<br/>
           Minta Antigravity: <em>"Buatkan demo modeling 3D Blender kursi ergonomis"</em> untuk memulai!
+        </div>
+      `;
+      return;
+    }
+
+    const q = (state.galleryQuery || '').trim().toLowerCase();
+    const gf = state.galleryFilter || 'all';
+    const projects = allProjects.filter((p) => {
+      if (q && !(`${p.title} ${p.slug}`).toLowerCase().includes(q)) return false;
+      if (gf === 'imported' && !p.imported) return false;
+      if (gf === 'ultra' && p.inferred_tier !== 'ultra') return false;
+      if (gf === 'mp4' && !p.turntable_file) return false;
+      if (gf === 'glb' && !p.glb_file) return false;
+      return true;
+    });
+    if (!projects.length) {
+      list.innerHTML = `
+        <div style="padding:18px;text-align:center;color:var(--bd-fg-muted);border:1px dashed var(--bd-card-border);border-radius:var(--r-md);">
+          Tidak ada proyek demo yang cocok dengan filter/pencarian saat ini.
         </div>
       `;
       return;
@@ -1365,7 +1447,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.11.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.12.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -1447,6 +1529,9 @@
       const copyChapBtn = p.chapters_file
         ? `<button type="button" class="btn btn-sm" data-copy-chapters="${escapeHtml(p.slug)}">Salin Chapters</button>`
         : '';
+      const playMp4Btn = p.turntable_file
+        ? `<button type="button" class="btn btn-sm" data-play-mp4="${escapeHtml(p.slug)}">Putar MP4</button>`
+        : '';
       const syncOneBtn = p.core_outdated
         ? `<button type="button" class="btn btn-sm" data-sync-one="${escapeHtml(p.slug)}">Update Engine</button>`
         : '';
@@ -1477,6 +1562,7 @@
               ${copyChapBtn}
               <button type="button" class="btn btn-sm" data-render-hq="${escapeHtml(p.slug)}" ${(isHq || !p.blend_file) ? 'disabled' : ''}>${isHq ? 'Rendering HQ…' : 'Render HQ'}</button>
               <button type="button" class="btn btn-sm" data-turntable="${escapeHtml(p.slug)}" ${(isTt || !p.blend_file) ? 'disabled' : ''}>${isTt ? 'Merender MP4…' : 'Turntable MP4'}</button>
+              ${playMp4Btn}
               ${syncOneBtn}
               ${galleryBtn}
               <button type="button" class="btn btn-sm" data-calibrate="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Kalibrasi UI</button>
@@ -1512,6 +1598,7 @@
           if (state.dirty) await saveDraft(false);
           const res = await api('/api/projects/check', 'POST', { project: slug });
           state.checkResults.set(slug, res);
+          if (Array.isArray(res.projects)) state.overview.projects = res.projects;
           showToast(res.passed ? `Headless PASS untuk "${slug}" (${res.duration_s} dtk)` : `Headless GAGAL untuk "${slug}"`, res.passed ? 'ok' : 'err');
         } catch (err) {
           state.checkResults.set(slug, { passed: false, duration_s: 0, error_line: err.message });
@@ -1581,12 +1668,14 @@
       btn.addEventListener('click', async () => {
         const slug = btn.dataset.renderHq;
         if (state.hqSlugs.has(slug)) return;
+        const [hqResStr, hqSamplesStr] = (document.getElementById('hqPresetSel')?.value || '1920x1080|48').split('|');
+        const hqSamples = Number(hqSamplesStr) || 48;
         state.hqSlugs.add(slug);
         renderProjects();
-        showToast('Merender Cycles HQ 1080p denoised untuk "' + slug + '" (diam-diam)…');
+        showToast(`Merender Cycles HQ ${hqResStr} (${hqSamples} samples) untuk "${slug}"…`);
         try {
           if (state.dirty) await saveDraft(false);
-          const res = await api('/api/projects/render-hq', 'POST', { project: slug, samples: 48, res: '1920x1080' });
+          const res = await api('/api/projects/render-hq', 'POST', { project: slug, samples: hqSamples, res: hqResStr });
           state.hqResults.set(slug, res);
           const proj = bySlug.get(slug);
           if (proj && res.rendered) {
@@ -1610,11 +1699,7 @@
         const slug = btn.dataset.syncOne;
         try {
           const res = await api('/api/projects/sync-runtime', 'POST', { project: slug });
-          // Bersihkan cache pratinjau lama agar thumbnail hasil re-import overwrite langsung terbarui!
-      for (const k of [...state.previewCache.keys()]) {
-        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
-      }
-      state.overview.projects = res.projects;
+          state.overview.projects = res.projects;
           renderProjects();
           showToast(`Engine "${slug}" diperbarui ke v${res.plugin_version}!`);
         } catch (err) {
@@ -1627,19 +1712,26 @@
       btn.addEventListener('click', async () => {
         const slug = btn.dataset.turntable;
         if (state.turntableSlugs.has(slug)) return;
+        const [ttResStr, ttFramesStr, ttFpsStr, ttSampStr] = (document.getElementById('ttPresetSel')?.value || '1280x720|72|24|16').split('|');
         state.turntableSlugs.add(slug);
         renderProjects();
-        showToast('Merender video Turntable 360° MP4 (H.264) untuk "' + slug + '" di background…');
+        showToast(`Merender Turntable 360° MP4 (${ttResStr}) untuk "${slug}" di background…`);
         try {
           if (state.dirty) await saveDraft(false);
-          const res = await api('/api/projects/render-turntable', 'POST', { project: slug, frames: 72, fps: 24, res: '1280x720', samples: 16 });
+          const res = await api('/api/projects/render-turntable', 'POST', {
+            project: slug,
+            frames: Number(ttFramesStr) || 72,
+            fps: Number(ttFpsStr) || 24,
+            res: ttResStr || '1280x720',
+            samples: Number(ttSampStr) || 16,
+          });
           state.turntableResults.set(slug, res);
           const proj = bySlug.get(slug);
           if (proj && res.rendered) {
             proj.turntable_file = res.mp4_file;
             proj.turntable_size_mb = res.mp4_size_mb;
           }
-          showToast(`Turntable MP4 selesai (${res.mp4_size_mb} MB · ${res.duration_s} dtk)!`);
+          showToast(`Turntable MP4 selesai (${res.mp4_size_mb} MB · ${res.duration_s} dtk) — klik Putar MP4!`);
         } catch (err) {
           state.turntableResults.set(slug, { rendered: false, error: err.message });
           showToast(err.message, 'err');
@@ -1647,6 +1739,13 @@
           state.turntableSlugs.delete(slug);
           renderProjects();
         }
+      });
+    });
+
+    list.querySelectorAll('[data-play-mp4]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const proj = bySlug.get(btn.dataset.playMp4);
+        if (proj) openVideoLightbox(proj);
       });
     });
 
@@ -1898,7 +1997,15 @@
     try { localStorage.setItem('agy_bd_theme', next); } catch {}
   });
 
-  const closeLightbox = () => document.getElementById('lightbox').classList.remove('open');
+  const closeLightbox = () => {
+    const vidEl = document.getElementById('lightboxVideo');
+    if (vidEl) {
+      vidEl.pause();
+      vidEl.removeAttribute('src');
+      vidEl.load();
+    }
+    document.getElementById('lightbox').classList.remove('open');
+  };
   document.getElementById('btnCloseLightbox').addEventListener('click', closeLightbox);
   document.getElementById('lightbox').addEventListener('click', (e) => {
     if (e.target.id === 'lightbox') closeLightbox();
@@ -2154,6 +2261,18 @@
       btn.disabled = false;
       btn.textContent = 'Buat Proyek Demo';
     }
+  });
+
+  document.getElementById('gallerySearch').addEventListener('input', (e) => {
+    state.galleryQuery = e.target.value;
+    renderProjects();
+  });
+  document.querySelectorAll('#galleryFilters .chip-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.galleryFilter = btn.dataset.gfilter || 'all';
+      document.querySelectorAll('#galleryFilters .chip-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      renderProjects();
+    });
   });
 
   document.getElementById('btnCopyPrompt').addEventListener('click', copyPresetPrompt);

@@ -148,9 +148,13 @@ def main():
     elev = math.radians(cfg["pitch_deg"])
     lens_mm = 50.0
     sensor_w = 36.0
-    aspect = float(cfg["res_y"]) / max(1.0, float(cfg["res_x"]))
-    tan_h = (sensor_w * 0.5) / lens_mm
-    tan_v = tan_h * aspect
+    # Blender sensor_fit='AUTO': sensor_width mengikat sisi terpanjang (lebar pada 16:9 landscape, tinggi pada 9:16 portrait!)
+    if cfg["res_y"] > cfg["res_x"]:
+        tan_v = (sensor_w * 0.5) / lens_mm
+        tan_h = tan_v * (float(cfg["res_x"]) / max(1.0, float(cfg["res_y"])))
+    else:
+        tan_h = (sensor_w * 0.5) / lens_mm
+        tan_v = tan_h * (float(cfg["res_y"]) / max(1.0, float(cfg["res_x"])))
     hx, hy, hz = size.x * 0.5, size.y * 0.5, size.z * 0.5
     r_xy = math.hypot(hx, hy)
     proj_v = hz * math.cos(elev) + max(hx, hy) * math.sin(elev) * 0.65

@@ -1,5 +1,5 @@
 """
-Template sutradara demo live v0.11.0 memakai blender_demo_core.py.
+Template sutradara demo live v0.12.0 memakai blender_demo_core.py.
 Menampilkan: Sistem Bab (Chapter), Auto-Focus, Edit Mode nyata, Modifier Ramp,
 Slide Assembly, Boolean Cut, Wireframe Inspect, Material Preview, Auto-Studio Rendered, & Showcase 360°.
 """

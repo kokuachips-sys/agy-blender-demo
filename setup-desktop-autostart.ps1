@@ -147,8 +147,16 @@ if ($StartNow) {
     }
 
     if (-not $running) {
-        $argLine = '"' + $StudioJs + '" --standalone'
-        Start-Process -FilePath $NodeExe -ArgumentList $argLine -WindowStyle Hidden
+        $fullCmd = '"' + $NodeExe + '" "' + $StudioJs + '" --standalone'
+        $startedDetached = $false
+        try {
+            $cr = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $fullCmd } -ErrorAction Stop
+            if ($cr -and $cr.ReturnValue -eq 0) { $startedDetached = $true }
+        } catch {}
+        if (-not $startedDetached) {
+            $argLine = '"' + $StudioJs + '" --standalone'
+            Start-Process -FilePath $NodeExe -ArgumentList $argLine -WindowStyle Hidden
+        }
         for ($i = 0; $i -lt 16; $i++) {
             Start-Sleep -Milliseconds 350
             try {

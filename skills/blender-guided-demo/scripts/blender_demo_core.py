@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.11.0 — Monotonic YouTube Chapters + Universal .blend Importer + Edge-Case Hardening + Ultra-Detail Engine:
+Versi: 0.12.0 — Live Broadcast Timer HUD + Clean ESC Stop + Monotonic Chapters + Universal .blend Importer:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.11.0"
+CORE_VERSION = "0.12.0"
 
 _I18N = {
     "id": {
@@ -1466,6 +1466,7 @@ class ViewportHUD:
         self.target_badge = ""
         self.toast_text = ""
         self.toast_until = 0.0
+        self.time_label = ""
         self.ripples = []
         self.show_hud = True
         self.show_screencast = True
@@ -1661,9 +1662,25 @@ class ViewportHUD:
         self._draw_rect(px, py, pill_w, pill_h, (0.18, 0.14, 0.08, 0.98) if self.paused else (0.14, 0.19, 0.27, 0.98))
         self._draw_rect(px, py, pill_w, int(round(2 * ui_s)), (0.98, 0.75, 0.14, 0.95))
 
-        # Anti-collision header kiri vs pill kanan
+        # Pill timer durasi live (00:42 / 01:52) di sebelah kiri pill shortcut agar kreator OBS/Shorts pas durasi
+        left_limit = px
+        if self.time_label and bar_w >= int(round(520 * ui_s)):
+            blf.size(font_id, int(round(12 * ui_s)))
+            tt_w, _ = blf.dimensions(font_id, self.time_label)
+            t_pad = int(round(16 * ui_s))
+            t_box_w = tt_w + t_pad
+            t_x = px - t_box_w - int(round(8 * ui_s))
+            if t_x > bx + int(round(200 * ui_s)):
+                self._draw_rect(t_x, py, t_box_w, pill_h, (0.10, 0.14, 0.20, 0.96))
+                self._draw_rect_outline(t_x, py, t_box_w, pill_h, (0.28, 0.36, 0.48, 0.55))
+                blf.color(font_id, 0.78, 0.86, 0.94, 0.96)
+                blf.position(font_id, t_x + int(round(8 * ui_s)), py + int(round(7 * ui_s)), 0)
+                blf.draw(font_id, self.time_label)
+                left_limit = t_x
+
+        # Anti-collision header kiri vs pill timer/kanan
         blf.size(font_id, int(round(14 * ui_s)))
-        avail_left = max(80, (px - int(round(14 * ui_s))) - (bx + int(round(18 * ui_s))))
+        avail_left = max(80, (left_limit - int(round(14 * ui_s))) - (bx + int(round(18 * ui_s))))
         header_fit = _fit_text_ellipsis(font_id, f"{self.chapter_prefix}{self.step_label}", avail_left)
         blf.color(font_id, 0.49, 0.83, 0.99, 1.0)
         blf.position(font_id, bx + int(round(18 * ui_s)), by + bar_h - int(round(28 * ui_s)), 0)
@@ -2992,6 +3009,14 @@ class DemoDirector:
             return 0.02
 
         t = max(0.0, min(1.0, (now - self.cur_start) / self.cur_dur))
+        # Perbarui timer durasi live di HUD (ikut dinamis bila kecepatan diubah via panah Atas/Bawah)
+        cur_elapsed = self._timeline_elapsed + min(self._active_phase_dur, max(0.0, now - self.cur_start))
+        rem_total = 0.0
+        for e in self.queue[self.cur_idx + 1:]:
+            sc_flag = e[3] if len(e) >= 4 else True
+            rem_total += max(0.05, e[0] / self._speed_mult) if sc_flag else e[0]
+        est_total = max(cur_elapsed, self._timeline_elapsed + self._active_phase_dur + rem_total)
+        self.hud.time_label = f"{_fmt_yt_time(cur_elapsed)} / {_fmt_yt_time(est_total)}"
         if self.cur_tick is not None:
             try:
                 self.cur_tick(t)
@@ -3004,6 +3029,8 @@ class DemoDirector:
         self.stopped = True
         self.paused = False
         self.hud.paused = False
+        self.hud.clear_ring()
+        self.hud.ripples.clear()
         exit_edit_mode()
         cleanup_temp_demo_modifiers()
         restore_all_subsurf_levels()

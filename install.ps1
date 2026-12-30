@@ -112,13 +112,22 @@ if ($WithDesktopAndAutoStart) {
         Copy-Item -LiteralPath $NewIco -Destination $IconsIco -Force
     }
     # Smart auto-restart jika Blender Demo Studio standalone sebelumnya sedang aktif di background
+    # Pakai Win32_Process.Create agar proses persisten tidak ikut mati saat shell/agent pemanggil selesai!
     if ((-not $SkipStudioRestart) -and $StudioWasRunning) {
         $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
         $nodeExe = if ($nodeCmd) { $nodeCmd.Source } else { "C:\Program Files\nodejs\node.exe" }
         $studioJs = Join-Path $PluginDest "sidecars\blender_studio\main.mjs"
         if ((Test-Path -LiteralPath $nodeExe) -and (Test-Path -LiteralPath $studioJs)) {
-            $argLine = '"' + $studioJs + '" --standalone'
-            Start-Process -FilePath $nodeExe -ArgumentList $argLine -WindowStyle Hidden
+            $fullCmd = '"' + $nodeExe + '" "' + $studioJs + '" --standalone'
+            $startedDetached = $false
+            try {
+                $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $fullCmd } -ErrorAction Stop
+                if ($r -and $r.ReturnValue -eq 0) { $startedDetached = $true }
+            } catch {}
+            if (-not $startedDetached) {
+                $argLine = '"' + $studioJs + '" --standalone'
+                Start-Process -FilePath $nodeExe -ArgumentList $argLine -WindowStyle Hidden
+            }
             Write-Host "[OK] Blender Demo Studio background di-restart otomatis dengan versi terbaru." -ForegroundColor Green
         }
     }
