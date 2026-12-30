@@ -1,5 +1,5 @@
 """
-Template sutradara demo live v0.6.0 memakai blender_demo_core.py.
+Template sutradara demo live v0.6.2 memakai blender_demo_core.py.
 Menampilkan: Sistem Bab (Chapter), Auto-Focus, Edit Mode nyata, Modifier Ramp,
 Slide Assembly, Boolean Cut, Wireframe Inspect, Material Preview, Auto-Studio Rendered, & Showcase 360°.
 """
@@ -214,8 +214,8 @@ class ModelDemoDirector(core.DemoDirector):
         self.add_save_and_finish(
             blend_filename="model_hasil.blend",
             target=(0.0, 0.0, 0.36),
-            yaw=38.0,
-            pitch=66.0,
+            yaw=None,   # None mempertahankan sudut hero kamera terakhir (aman untuk front_axis apapun)
+            pitch=None,
             dist=2.15,
             hold_s=2.5,
             restore_subsurf_col=self.col,

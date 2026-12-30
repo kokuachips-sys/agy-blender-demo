@@ -81,6 +81,30 @@ if ((-not $KeepLegacySkill) -and (Test-Path $LegacySkillDir)) {
 
 if ($WithDesktopAndAutoStart) {
     & (Join-Path $PluginDest "setup-desktop-autostart.ps1") -StartNow
+} else {
+    # Jika ikon lokal sudah terpasang, ikut perbarui agar selalu sinkron
+    $IconsIco = Join-Path $ConfigRoot "icons\agy-blender-demo.ico"
+    $NewIco = Join-Path $PluginDest "assets\agy-blender-demo.ico"
+    if ((Test-Path -LiteralPath $IconsIco) -and (Test-Path -LiteralPath $NewIco)) {
+        Copy-Item -LiteralPath $NewIco -Destination $IconsIco -Force
+    }
+    # Smart auto-restart jika Blender Demo Studio standalone sedang aktif di background
+    $runningStudio = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like "*blender_studio*main.mjs*" -and $_.CommandLine -like "*--standalone*" -and $_.CommandLine -notlike "*--port=*" })
+    if ($runningStudio.Count -gt 0) {
+        foreach ($p in $runningStudio) {
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 300
+        $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+        $nodeExe = if ($nodeCmd) { $nodeCmd.Source } else { "C:\Program Files\nodejs\node.exe" }
+        $studioJs = Join-Path $PluginDest "sidecars\blender_studio\main.mjs"
+        if ((Test-Path -LiteralPath $nodeExe) -and (Test-Path -LiteralPath $studioJs)) {
+            $argLine = '"' + $studioJs + '" --standalone'
+            Start-Process -FilePath $nodeExe -ArgumentList $argLine -WindowStyle Hidden
+            Write-Host "[OK] Blender Demo Studio background di-restart otomatis dengan versi terbaru." -ForegroundColor Green
+        }
+    }
 }
 
 Write-Host ""

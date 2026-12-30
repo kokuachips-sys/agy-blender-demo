@@ -607,6 +607,33 @@
     flex-direction: column;
     gap: 7px;
   }
+  .hint-warn {
+    color: var(--bd-warning);
+    font-weight: 600;
+  }
+  .check-result {
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    font-size: 11.5px;
+    font-family: var(--bd-mono);
+    line-height: 1.4;
+    word-break: break-word;
+  }
+  .check-result.pass {
+    background: var(--bd-success-soft);
+    color: var(--bd-success);
+    border: 1px solid color-mix(in srgb, var(--bd-success) 32%, transparent);
+  }
+  .check-result.fail {
+    background: var(--bd-error-soft);
+    color: var(--bd-error);
+    border: 1px solid color-mix(in srgb, var(--bd-error) 32%, transparent);
+  }
+  .lightbox-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
 
   /* Guide table */
   .guide-table {
@@ -734,9 +761,9 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.6.1</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.6.2</span>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.6.1 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.6.2 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -769,7 +796,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.6.1 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.6.2 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -905,9 +932,10 @@
   <div class="lightbox-inner">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
       <strong id="lightboxTitle">Pratinjau Render</strong>
-      <button class="btn btn-sm" id="btnCloseLightbox" type="button">Tutup</button>
+      <button class="btn btn-sm" id="btnCloseLightbox" type="button">Tutup (ESC)</button>
     </div>
-    <img id="lightboxImg" alt="Pratinjau Contact Sheet" />
+    <div class="lightbox-tabs" id="lightboxTabs"></div>
+    <img id="lightboxImg" alt="Pratinjau Render" />
   </div>
 </div>
 
@@ -931,8 +959,18 @@
     dirty: false,
     confirmReset: false,
     confirmLaunchSlug: null,
+    checkingSlugs: new Set(),
+    checkResults: new Map(),
     previewCache: new Map(),
   };
+
+  // Pulihkan tema tersimpan pada browser standalone (aman di sandbox webview sidecar)
+  try {
+    const savedTheme = localStorage.getItem('agy_bd_theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') {
+      document.documentElement.setAttribute('data-theme-override', savedTheme);
+    }
+  } catch {}
 
   let toastTimer = null;
   function showToast(msg, kind = 'ok') {
@@ -977,17 +1015,29 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.6.1');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.6.2');
     const badge = document.getElementById('blenderBadge');
+    const hint = document.getElementById('detectedBlenderHint');
+    hint.className = 'field-hint';
     if (ov.blender?.found) {
       badge.className = 'pill pill-ok';
       badge.innerHTML = '<span class="dot"></span>Blender ' + escapeHtml(ov.blender.version || 'OK');
       badge.title = ov.blender.exe || '';
-      document.getElementById('detectedBlenderHint').textContent = 'Terdeteksi otomatis: ' + ov.blender.exe;
+      if (ov.blender.custom_missing) {
+        hint.className = 'field-hint hint-warn';
+        hint.textContent = 'Path blender.exe kustom tidak ditemukan — memakai deteksi otomatis: ' + ov.blender.exe;
+      } else {
+        hint.textContent = (ov.blender.source === 'custom' ? 'Memakai path kustom: ' : 'Terdeteksi otomatis: ') + ov.blender.exe;
+      }
     } else {
       badge.className = 'pill pill-warn';
       badge.innerHTML = '<span class="dot"></span>Blender Belum Terdeteksi';
-      document.getElementById('detectedBlenderHint').textContent = 'Blender tidak ditemukan otomatis — isi path blender.exe di atas bila perlu.';
+      if (ov.blender?.custom_missing) {
+        hint.className = 'field-hint hint-warn';
+        hint.textContent = 'Path blender.exe kustom tidak ditemukan dan Blender belum terdeteksi otomatis.';
+      } else {
+        hint.textContent = 'Blender tidak ditemukan otomatis — isi path blender.exe di atas bila perlu.';
+      }
     }
     document.getElementById('settingsPathLabel').textContent = 'File pengaturan: ' + (ov.settings_path || '');
     document.getElementById('resolvedOutputHint').textContent = 'Folder aktif: ' + (ov.resolved_output_dir || '');
@@ -1090,29 +1140,76 @@
     renderSwitches();
   }
 
-  async function hydratePreview(projectSlug, relFile, imgWrap, title) {
-    const key = projectSlug + '::' + relFile;
-    let dataUrl = state.previewCache.get(key);
-    if (!dataUrl) {
-      try {
-        const res = await api('/api/project-preview', 'POST', { project: projectSlug, file: relFile });
-        dataUrl = res.dataUrl;
-        state.previewCache.set(key, dataUrl);
-      } catch {
-        imgWrap.textContent = 'Pratinjau tidak tersedia';
-        return;
-      }
-    }
-    imgWrap.innerHTML = '';
-    const img = document.createElement('img');
-    img.src = dataUrl;
-    img.alt = title;
-    imgWrap.appendChild(img);
-    imgWrap.onclick = () => {
-      document.getElementById('lightboxTitle').textContent = title + ' — ' + relFile;
-      document.getElementById('lightboxImg').src = dataUrl;
-      document.getElementById('lightbox').classList.add('open');
+  function prettifyRenderLabel(relFile) {
+    const base = String(relFile || '').split('/').pop().replace(/\.[^.]+$/, '').toLowerCase();
+    const map = {
+      contact_sheet: '4 Sudut',
+      clay_sheet: 'Clay 4 Sudut',
+      detail_front: 'Detail Depan',
+      detail_rear: 'Detail Belakang',
+      detail_wheel: 'Detail Roda',
+      detail_interior: 'Detail Interior',
     };
+    return map[base] || base.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+
+  async function fetchPreviewDataUrl(projectSlug, relFile) {
+    const key = projectSlug + '::' + relFile;
+    if (state.previewCache.has(key)) return state.previewCache.get(key);
+    const res = await api('/api/project-preview', 'POST', { project: projectSlug, file: relFile });
+    state.previewCache.set(key, res.dataUrl);
+    return res.dataUrl;
+  }
+
+  async function openLightbox(project, initialFile) {
+    const files = (project.extra_renders && project.extra_renders.length)
+      ? project.extra_renders
+      : (project.preview_file ? [project.preview_file] : []);
+    if (!files.length) return;
+    let activeFile = initialFile && files.includes(initialFile) ? initialFile : files[0];
+
+    const lb = document.getElementById('lightbox');
+    const titleEl = document.getElementById('lightboxTitle');
+    const tabsEl = document.getElementById('lightboxTabs');
+    const imgEl = document.getElementById('lightboxImg');
+
+    const loadActive = async (rel) => {
+      activeFile = rel;
+      titleEl.textContent = project.title + ' — ' + prettifyRenderLabel(rel);
+      tabsEl.querySelectorAll('.chip-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.render === rel);
+      });
+      try {
+        imgEl.src = await fetchPreviewDataUrl(project.slug, rel);
+      } catch (err) {
+        showToast('Gagal memuat gambar: ' + err.message, 'err');
+      }
+    };
+
+    tabsEl.innerHTML = files.length > 1
+      ? files.map((f) => `<button type="button" class="chip-btn ${f === activeFile ? 'active' : ''}" data-render="${escapeHtml(f)}">${escapeHtml(prettifyRenderLabel(f))}</button>`).join('')
+      : '';
+    tabsEl.querySelectorAll('.chip-btn').forEach((btn) => {
+      btn.addEventListener('click', () => loadActive(btn.dataset.render));
+    });
+
+    lb.classList.add('open');
+    await loadActive(activeFile);
+  }
+
+  async function hydratePreview(project, imgWrap) {
+    if (!project.preview_file) return;
+    try {
+      const dataUrl = await fetchPreviewDataUrl(project.slug, project.preview_file);
+      imgWrap.innerHTML = '';
+      const img = document.createElement('img');
+      img.src = dataUrl;
+      img.alt = project.title;
+      imgWrap.appendChild(img);
+      imgWrap.onclick = () => openLightbox(project, project.preview_file);
+    } catch {
+      imgWrap.textContent = 'Pratinjau tidak tersedia';
+    }
   }
 
   function renderProjects() {
@@ -1147,9 +1244,22 @@
         </div>
       ` : '';
 
+      const isChecking = state.checkingSlugs.has(p.slug);
+      const checkRes = state.checkResults.get(p.slug);
+      const checkBox = checkRes ? `
+        <div class="check-result ${checkRes.passed ? 'pass' : 'fail'}">
+          ${checkRes.passed
+            ? `PASS (${checkRes.duration_s} dtk${checkRes.steps_label ? ' · ' + escapeHtml(checkRes.steps_label) + ' langkah' : ''})<br/>${escapeHtml(checkRes.audit_line || '[CHECK] ALL_PASSED!')}`
+            : `GAGAL (${checkRes.duration_s} dtk): ${escapeHtml(checkRes.error_line || 'Lihat log headless')}`}
+        </div>
+      ` : '';
+      const galleryBtn = (p.extra_renders && p.extra_renders.length > 1)
+        ? `<button type="button" class="btn btn-sm" data-gallery="${escapeHtml(p.slug)}">Galeri (${p.extra_renders.length})</button>`
+        : '';
+
       return `
         <article class="project-card">
-          <div class="project-thumb" data-thumb-slug="${escapeHtml(p.slug)}" data-thumb-file="${escapeHtml(p.preview_file || '')}" data-thumb-title="${escapeHtml(p.title)}">
+          <div class="project-thumb" data-thumb-slug="${escapeHtml(p.slug)}">
             ${p.preview_file ? 'Memuat pratinjau…' : 'Belum ada contact_sheet.png'}
           </div>
           <div class="project-body">
@@ -1158,9 +1268,12 @@
               <div class="project-slug">${escapeHtml(p.slug)}</div>
             </div>
             <div class="project-tags">${tags.join('')}</div>
+            ${checkBox}
             ${confirmBox}
             <div class="project-actions">
               <button type="button" class="btn btn-primary btn-sm" data-launch="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Jalankan Demo</button>
+              <button type="button" class="btn btn-sm" data-check="${escapeHtml(p.slug)}" ${isChecking ? 'disabled' : ''}>${isChecking ? 'Memeriksa…' : 'Cek Headless'}</button>
+              ${galleryBtn}
               <button type="button" class="btn btn-sm" data-calibrate="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Kalibrasi UI</button>
               <button type="button" class="btn btn-sm" data-open="${escapeHtml(p.slug)}">Buka Folder</button>
             </div>
@@ -1169,10 +1282,38 @@
       `;
     }).join('') + '</div>';
 
+    const bySlug = new Map(projects.map((p) => [p.slug, p]));
     list.querySelectorAll('[data-thumb-slug]').forEach((el) => {
-      if (el.dataset.thumbFile) {
-        hydratePreview(el.dataset.thumbSlug, el.dataset.thumbFile, el, el.dataset.thumbTitle);
-      }
+      const proj = bySlug.get(el.dataset.thumbSlug);
+      if (proj && proj.preview_file) hydratePreview(proj, el);
+    });
+
+    list.querySelectorAll('[data-gallery]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const proj = bySlug.get(btn.dataset.gallery);
+        if (proj) openLightbox(proj, proj.preview_file);
+      });
+    });
+
+    list.querySelectorAll('[data-check]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.check;
+        if (state.checkingSlugs.has(slug)) return;
+        state.checkingSlugs.add(slug);
+        renderProjects();
+        showToast('Memeriksa "' + slug + '" secara headless (diam-diam)…');
+        try {
+          const res = await api('/api/projects/check', 'POST', { project: slug });
+          state.checkResults.set(slug, res);
+          showToast(res.passed ? `Headless PASS untuk "${slug}" (${res.duration_s} dtk)` : `Headless GAGAL untuk "${slug}"`, res.passed ? 'ok' : 'err');
+        } catch (err) {
+          state.checkResults.set(slug, { passed: false, duration_s: 0, error_line: err.message });
+          showToast(err.message, 'err');
+        } finally {
+          state.checkingSlugs.delete(slug);
+          renderProjects();
+        }
+      });
     });
 
     list.querySelectorAll('[data-launch]').forEach((btn) => {
@@ -1355,13 +1496,16 @@
     const isDarkSystem = window.matchMedia('(prefers-color-scheme: dark)').matches;
     const next = cur ? (cur === 'dark' ? 'light' : 'dark') : (isDarkSystem ? 'light' : 'dark');
     root.setAttribute('data-theme-override', next);
+    try { localStorage.setItem('agy_bd_theme', next); } catch {}
   });
 
-  document.getElementById('btnCloseLightbox').addEventListener('click', () => {
-    document.getElementById('lightbox').classList.remove('open');
-  });
+  const closeLightbox = () => document.getElementById('lightbox').classList.remove('open');
+  document.getElementById('btnCloseLightbox').addEventListener('click', closeLightbox);
   document.getElementById('lightbox').addEventListener('click', (e) => {
-    if (e.target.id === 'lightbox') document.getElementById('lightbox').classList.remove('open');
+    if (e.target.id === 'lightbox') closeLightbox();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeLightbox();
   });
 
   loadOverview(false);

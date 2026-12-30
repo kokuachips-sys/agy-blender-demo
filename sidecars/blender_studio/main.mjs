@@ -12,7 +12,7 @@ import {
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -140,7 +140,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.6.1' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.6.2' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -257,8 +257,13 @@ function detectBlender(customExe = '', forceRefresh = false) {
     }
   };
 
-  if (customExe && customExe.trim()) {
-    pushIfExists(customExe.trim(), 'custom');
+  const customTrimmed = String(customExe || '').trim();
+  const customProvided = Boolean(customTrimmed);
+  let customExists = false;
+  if (customProvided) {
+    const normCustom = path.resolve(customTrimmed);
+    customExists = existsSync(normCustom);
+    if (customExists) pushIfExists(normCustom, 'custom');
   }
 
   const roots = [
@@ -303,6 +308,7 @@ function detectBlender(customExe = '', forceRefresh = false) {
       exe: chosen.exe,
       version: version || 'Terdeteksi',
       source: chosen.source,
+      custom_missing: customProvided && !customExists,
       candidates: candidates.map((c) => c.exe),
     };
   } else {
@@ -311,6 +317,7 @@ function detectBlender(customExe = '', forceRefresh = false) {
       exe: '',
       version: '',
       source: 'none',
+      custom_missing: customProvided && !customExists,
       candidates: [],
     };
   }
@@ -388,11 +395,20 @@ function scanProjects(outputDir) {
   const projects = [];
   for (const dir of entries) {
     const slug = dir.name;
-    if (slug.startsWith('.')) continue;
+    if (slug.startsWith('.') || slug === '__pycache__') continue;
     const pDir = path.join(base, slug);
-    const demoPy = path.join(pDir, 'model_demo.py');
+    let demoPy = path.join(pDir, 'model_demo.py');
+    let hasDemoPy = existsSync(demoPy);
+    if (!hasDemoPy) {
+      try {
+        const alt = readdirSync(pDir).find((f) => /_demo\.py$/i.test(f));
+        if (alt) {
+          demoPy = path.join(pDir, alt);
+          hasDemoPy = true;
+        }
+      } catch {}
+    }
     const batPath = path.join(pDir, 'Jalankan Demo.bat');
-    const hasDemoPy = existsSync(demoPy);
     const hasBat = existsSync(batPath);
     if (!hasDemoPy && !hasBat) continue;
 
@@ -467,6 +483,17 @@ function scanProjects(outputDir) {
         }
       } catch {}
     }
+    if (existsSync(path.join(pDir, 'contact_sheet.png')) && !extraRenders.includes('contact_sheet.png')) {
+      extraRenders.push('contact_sheet.png');
+    }
+    const renderRank = (rel) => {
+      const n = path.basename(rel).toLowerCase();
+      if (n === 'contact_sheet.png') return 0;
+      if (n.startsWith('detail_')) return 1;
+      if (n.includes('clay')) return 2;
+      return 3;
+    };
+    extraRenders.sort((a, b) => (renderRank(a) - renderRank(b)) || a.localeCompare(b));
 
     // Infer tier badge from step count
     let inferredTier = null;
@@ -513,7 +540,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.6.1',
+      version: PLUGIN_META.version || '0.6.2',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -667,9 +694,18 @@ function handleLaunchProject(data) {
     args.push(`--speed=${settings.speed}`);
   }
 
+  const childEnv = { ...process.env };
+  const customBlender = String(settings.blender_exe || '').trim();
+  if (customBlender && existsSync(path.resolve(customBlender))) {
+    childEnv.BLENDER_EXE_OVERRIDE = path.resolve(customBlender);
+  } else {
+    delete childEnv.BLENDER_EXE_OVERRIDE;
+  }
+
   try {
     const child = spawn('cmd.exe', args, {
       cwd: pDir,
+      env: childEnv,
       detached: true,
       stdio: 'ignore',
       windowsHide: false,
@@ -688,6 +724,95 @@ function handleLaunchProject(data) {
     };
   } catch (err) {
     return { status: 500, body: { ok: false, error: `Gagal menjalankan demo: ${String(err?.message || err)}` } };
+  }
+}
+
+const activeHeadlessChecks = new Set();
+
+async function handleCheckProject(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const slug = String(data.project).trim();
+  if (activeHeadlessChecks.has(slug)) {
+    return { status: 409, body: { ok: false, error: `Pemeriksaan headless untuk "${slug}" sedang berjalan.` } };
+  }
+
+  const blender = detectBlender(settings.blender_exe, false);
+  if (!blender.found || !blender.exe) {
+    return { status: 400, body: { ok: false, error: 'Blender tidak ditemukan. Atur lokasi blender.exe terlebih dahulu.' } };
+  }
+
+  const checkScript = path.join(PLUGIN_ROOT, 'skills', 'blender-guided-demo', 'scripts', 'run_headless_check.py');
+  if (!existsSync(checkScript)) {
+    return { status: 500, body: { ok: false, error: 'Script run_headless_check.py tidak ditemukan di plugin.' } };
+  }
+
+  const args = ['--background', '--factory-startup'];
+  if (settings.gpu_backend === 'opengl') {
+    args.push('--gpu-backend', 'opengl');
+  }
+  args.push('--python', checkScript, '--', pDir);
+
+  activeHeadlessChecks.add(slug);
+  const startedAt = Date.now();
+  try {
+    const runResult = await new Promise((resolve) => {
+      execFile(
+        blender.exe,
+        args,
+        {
+          cwd: pDir,
+          timeout: 150000,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        },
+        (error, stdout, stderr) => {
+          resolve({
+            exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+            timedOut: Boolean(error && error.killed),
+            stdout: String(stdout || ''),
+            stderr: String(stderr || ''),
+          });
+        },
+      );
+    });
+
+    const durationS = Math.round(((Date.now() - startedAt) / 1000) * 10) / 10;
+    const combined = `${runResult.stdout}\n${runResult.stderr}`;
+    const lines = combined.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const auditLine = [...lines].reverse().find((l) => l.startsWith('[AUDIT]')) || '';
+    const checkFailLine = [...lines].reverse().find((l) => l.startsWith('[CHECK] FAILED')) || '';
+    const passed = runResult.exitCode === 0 && combined.includes('[CHECK] ALL_PASSED!');
+
+    let stepsLabel = '';
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const m = lines[i].match(/^\[(\d+\/\d+)\]/);
+      if (m) {
+        stepsLabel = m[1];
+        break;
+      }
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        project: slug,
+        passed,
+        timed_out: runResult.timedOut,
+        duration_s: durationS,
+        steps_label: stepsLabel,
+        audit_line: auditLine,
+        error_line: passed ? '' : (checkFailLine || (runResult.timedOut ? 'Timeout melebihi 150 detik' : `Exit code ${runResult.exitCode}`)),
+        output_tail: lines.slice(-12),
+      },
+    };
+  } finally {
+    activeHeadlessChecks.delete(slug);
   }
 }
 
@@ -763,6 +888,7 @@ async function startSidecarMode() {
   app.api('/api/preset', (data) => jsonRes(handleApplyPreset(data)), 'POST');
   app.api('/api/reset', () => jsonRes(handleResetSettings()), 'POST');
   app.api('/api/project-preview', (data) => jsonRes(handleProjectPreviewJson(data)), 'POST');
+  app.api('/api/projects/check', async (data) => jsonRes(await handleCheckProject(data)), 'POST');
   app.api('/api/projects/launch', (data) => jsonRes(handleLaunchProject(data)), 'POST');
   app.api('/api/projects/open-folder', (data) => jsonRes(handleOpenFolder(data)), 'POST');
 
@@ -835,7 +961,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.6.1',
+            version: PLUGIN_META.version || '0.6.2',
             port,
           },
         });
@@ -900,6 +1026,9 @@ function startStandaloneHttp() {
         res.end(readFileSync(resolved.full));
         return;
       }
+      if (method === 'POST' && pathname === '/api/projects/check') {
+        return sendJson(await handleCheckProject(await readRequestJson(req)));
+      }
       if (method === 'POST' && pathname === '/api/projects/launch') {
         return sendJson(handleLaunchProject(await readRequestJson(req)));
       }
@@ -930,7 +1059,7 @@ function startStandaloneHttp() {
   server.listen(port, host, () => {
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.6.1'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.6.2'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

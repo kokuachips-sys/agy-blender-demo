@@ -20,6 +20,14 @@ exit /b 1
 
 set "BLENDER_EXE="
 
+:: 0. Hormati override dari Blender Demo Studio (BLENDER_EXE_OVERRIDE) bila ada & valid
+if not defined BLENDER_EXE_OVERRIDE goto :try_program_files
+if exist "%BLENDER_EXE_OVERRIDE%" (
+    set "BLENDER_EXE=%BLENDER_EXE_OVERRIDE%"
+    goto :blender_found
+)
+
+:try_program_files
 :: 1. Cari di C:\Program Files\Blender Foundation\Blender* (urut versi terbaru)
 if not exist "C:\Program Files\Blender Foundation" goto :try_local_install
 for /f "delims=" %%D in ('dir /b /ad /o-n "C:\Program Files\Blender Foundation\Blender*" 2^>nul') do (

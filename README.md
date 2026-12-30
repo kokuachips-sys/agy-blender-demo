@@ -11,8 +11,8 @@ Plugin Antigravity **zero-dependency** untuk membangun demo modeling 3D terpandu
 - **Panel Pengaturan Visual (`Blender Demo Studio`)**
   - Jalan otomatis sebagai **Sidecar Panel** di Antigravity Desktop, **dan** bisa dibuka langsung lewat browser (CLI / standalone) via [`Buka Pengaturan.bat`](./Buka%20Pengaturan.bat).
   - Pilih preset detail **Low / Medium / High / Ultra**, atur kecepatan pemutaran (`0.5× – 3.0×`), GPU backend (`OpenGL` / `Vulkan`), bahasa HUD (`Indonesia` / `English`), folder output, serta **9 sakelar fitur modeling & HUD**.
-  - **Galeri Demo Lokal**: otomatis memindai proyek demo di folder output, menampilkan pratinjau `contact_sheet.png` (dengan zoom lightbox), jumlah langkah, versi engine, ukuran `.blend`, status `DIM PASS`, plus tombol cepat **Jalankan Demo**, **Kalibrasi UI**, dan **Buka Folder**.
-- **Engine Reusable `v0.6.1` (`blender_demo_core.py`)**
+  - **Galeri Demo Lokal**: otomatis memindai proyek demo di folder output, menampilkan pratinjau multi-sudut di Lightbox zoom (`contact_sheet.png`, `detail_*.png`, `clay_sheet.png`), jumlah langkah, versi engine, ukuran `.blend`, status `DIM PASS`, serta tombol cepat **Jalankan Demo**, **Cek Headless**, **Kalibrasi UI**, dan **Buka Folder**.
+- **Engine Reusable `v0.6.2` (`blender_demo_core.py`)**
   - Proyeksi koordinat 3D & tombol UI Blender yang sadar **Per-Monitor DPI v2** (1080p / 1440p / 4K) dengan **PID-exact Win32 window matching**.
   - Kursor anti-teleport (velocity-capped ease-out + glide polyline 3D mulus), sistem **Bab (Chapter)**, HUD anti-overflow, widget **Screencast Keys & Mouse**, serta klik ripple per komponen (`click_each=True`).
   - Preset lengkap: Scale Reveal, Slide Assembly, Mesh Build per-face, Tube/Curve, Modifier Ramp, Boolean Multi-Cutter, **Real Edit Mode** (validasi 0-match), Uji Gerak Mekanis, Inspeksi Wireframe, Cat PBR Bertahap, Studio 3-Lampu Bertahap, dan Orbit Showcase 360°.
@@ -105,10 +105,10 @@ agy-blender-demo/
 │       └── ui.html                          # Antarmuka host-native Blender Demo Studio
 └── skills/
     └── blender-guided-demo/
-        ├── SKILL.md                         # Panduan workflow engine v0.6.1
+        ├── SKILL.md                         # Panduan workflow engine v0.6.2
         ├── references/blender5-notes.md
         ├── scripts/
-        │   ├── blender_demo_core.py         # Core engine v0.6.1
+        │   ├── blender_demo_core.py         # Core engine v0.6.2
         │   ├── blender_demo_materials.py    # Library PBR v0.4.0
         │   ├── Jalankan Demo.bat            # Launcher portabel tiap proyek demo
         │   └── run_headless_check.py        # Runner QA headless ketat

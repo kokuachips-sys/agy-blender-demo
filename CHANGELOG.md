@@ -2,6 +2,20 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.6.2] — 2026-12-30
+
+### Added
+- **Tombol `Cek Headless` langsung di Galeri Demo Studio** (`POST /api/projects/check`): menjalankan `run_headless_check.py` secara diam-diam di background (nol jendela GUI, nol gerak mouse) dengan concurrency lock per proyek, lalu menampilkan badge hasil `[AUDIT] PASS` langsung di kartu proyek.
+- **Galeri Multi-Sudut di Lightbox (`ui.html`)**: kini Anda bisa berpindah langsung antar `contact_sheet.png`, `detail_front.png`, `detail_rear.png`, `detail_wheel.png`, `detail_interior.png`, dan `clay_sheet.png` di dalam modal zoom.
+- **Peringatan Path `blender.exe` Kustom Tidak Valid (`custom_missing`)** di Blender Demo Studio bila path kustom yang dimasukkan tidak ditemukan.
+- **Auto-Restart Smart di `install.ps1` / `sync-plugin.ps1`**: jika layanan background `Blender Demo Studio` (`port 24280`) sedang berjalan saat update, otomatis di-restart diam-diam agar kode backend terbaru langsung aktif.
+- **Persistensi Tema Terang/Gelap (`localStorage` aman `try/catch`)** pada mode browser standalone tanpa mengganggu sandbox sidecar Antigravity.
+
+### Fixed
+- **Custom `blender.exe` kini diteruskan ke `Jalankan Demo.bat`** lewat variabel lingkungan `BLENDER_EXE_OVERRIDE`.
+- **`scanProjects()` kini mendukung fallback `*_demo.py`** (selaras dengan `Jalankan Demo.bat` dan `run_headless_check.py`).
+- **Escape `^&` pada judul jendela `Upload ke GitHub.bat`** dan pembaruan header template ke `v0.6.2` (`yaw=None, pitch=None`).
+
 ## [0.6.1] — 2026-12-30
 
 ### Added
