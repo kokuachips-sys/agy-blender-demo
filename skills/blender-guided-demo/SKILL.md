@@ -13,7 +13,7 @@ description: >-
   Blender.
 ---
 
-# Blender Guided Demo (Plugin & Engine v0.8.0)
+# Blender Guided Demo (Plugin & Engine v0.9.0)
 
 Create a self-contained, single-folder, Windows-portable Blender guided modeling
 demo — from quick 12-step props to Ultra-Detail 80–120+ step multi-chapter
@@ -23,10 +23,11 @@ required to run).
 
 ## Skill Assets
 
-- Core engine (`v0.8.0`): [blender_demo_core.py](./scripts/blender_demo_core.py)
+- Core engine (`v0.9.0`): [blender_demo_core.py](./scripts/blender_demo_core.py)
 - PBR material library (`v0.5.0`): [blender_demo_materials.py](./scripts/blender_demo_materials.py)
 - Portable launcher: [Jalankan Demo.bat](./scripts/Jalankan%20Demo.bat)
 - Headless QA & subtitle runner: [run_headless_check.py](./scripts/run_headless_check.py)
+- Headless `.blend` → demo converter: [import_blend_to_demo.py](./scripts/import_blend_to_demo.py)
 - Headless glTF 2.0 (.glb) exporter: [export_glb.py](./scripts/export_glb.py)
 - Headless Cycles HQ hero renderer: [render_hq.py](./scripts/render_hq.py)
 - Geometry starter: [model_geometry_template.py](./templates/model_geometry_template.py)

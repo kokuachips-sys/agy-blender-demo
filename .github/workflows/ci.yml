@@ -104,6 +104,8 @@ jobs:
                   const bad = await fetch(base + ep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: '..' }) });
                   assert.equal(bad.status, 400, 'Expected 400 on path traversal for ' + ep);
                 }
+                const badImp = await fetch(base + '/api/projects/import-blend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blend_path: 'not_a_blend.txt' }) });
+                assert.equal(badImp.status, 400);
                 console.log('[STUDIO API SMOKE] ALL PASSED (v' + hz.version + ')');
               } finally {
                 child.kill('SIGTERM');

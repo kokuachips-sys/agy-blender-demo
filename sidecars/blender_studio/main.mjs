@@ -169,7 +169,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.8.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.9.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -411,6 +411,19 @@ function prettifySlug(slug) {
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
+function findPrimaryBlendFile(pDir) {
+  try {
+    const blends = readdirSync(pDir).filter((f) => f.toLowerCase().endsWith('.blend'));
+    if (!blends.length) return null;
+    const hasil = blends.find((f) => /_hasil\.blend$/i.test(f));
+    if (hasil) return hasil;
+    const nonSrc = blends.find((f) => f.toLowerCase() !== 'source_model.blend');
+    return nonSrc || blends[0];
+  } catch {
+    return null;
+  }
+}
+
 function scanProjects(outputDir) {
   const base = path.resolve(outputDir);
   if (!existsSync(base)) return [];
@@ -455,8 +468,8 @@ function scanProjects(outputDir) {
     const coreVerMatch = coreSrc.match(/CORE_VERSION\s*=\s*["']([^"']+)["']/);
     const coreVersion = coreVerMatch ? coreVerMatch[1] : null;
 
-    // Detect .blend file
-    let blendFile = null;
+    // Detect .blend file (utamakan *_hasil.blend di atas source_model.blend)
+    const blendFile = findPrimaryBlendFile(pDir);
     let blendSizeMb = null;
     let latestMtime = 0;
     try {
@@ -465,8 +478,7 @@ function scanProjects(outputDir) {
         try {
           const st = statSync(fp);
           if (st.mtimeMs > latestMtime) latestMtime = st.mtimeMs;
-          if (f.toLowerCase().endsWith('.blend') && !blendFile) {
-            blendFile = f;
+          if (blendFile && f === blendFile) {
             blendSizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
           }
         } catch {}
@@ -550,7 +562,8 @@ function scanProjects(outputDir) {
     const hasChapters = existsSync(path.join(pDir, chaptersRel));
     const hqRel = 'renders/hero_cycles_hq.png';
     const hasHqRender = existsSync(path.join(pDir, hqRel));
-    const currentPluginVer = String(PLUGIN_META.version || '0.8.0');
+    const isImported = existsSync(path.join(pDir, 'import_plan.json'));
+    const currentPluginVer = String(PLUGIN_META.version || '0.9.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -568,6 +581,7 @@ function scanProjects(outputDir) {
       dir: pDir,
       total_steps: totalSteps,
       inferred_tier: inferredTier,
+      imported: isImported,
       core_version: coreVersion,
       core_outdated: coreOutdated,
       has_bat: hasBat,
@@ -604,7 +618,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.8.0',
+      version: PLUGIN_META.version || '0.9.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -895,11 +909,8 @@ async function handleExportGlb(data) {
     return { status: 409, body: { ok: false, error: `Ekspor GLB untuk "${slug}" sedang berjalan.` } };
   }
 
-  let blendPath = null;
-  try {
-    const f = readdirSync(pDir).find((nm) => nm.toLowerCase().endsWith('.blend'));
-    if (f) blendPath = path.join(pDir, f);
-  } catch {}
+  const primaryBlend = findPrimaryBlendFile(pDir);
+  const blendPath = primaryBlend ? path.join(pDir, primaryBlend) : null;
   if (!blendPath) {
     return { status: 404, body: { ok: false, error: 'File .blend belum tersedia di proyek ini. Jalankan Cek Headless atau demo terlebih dahulu.' } };
   }
@@ -990,7 +1001,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.8.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.9.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1170,7 +1181,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.8.0'),
+      plugin_version: String(PLUGIN_META.version || '0.9.0'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1284,11 +1295,8 @@ async function handleRenderHq(data) {
     return { status: 409, body: { ok: false, error: `Render Cycles HQ untuk "${slug}" sedang berjalan.` } };
   }
 
-  let blendPath = null;
-  try {
-    const f = readdirSync(pDir).find((nm) => nm.toLowerCase().endsWith('.blend'));
-    if (f) blendPath = path.join(pDir, f);
-  } catch {}
+  const primaryBlend = findPrimaryBlendFile(pDir);
+  const blendPath = primaryBlend ? path.join(pDir, primaryBlend) : null;
   if (!blendPath) {
     return { status: 404, body: { ok: false, error: 'File .blend belum tersedia. Jalankan Cek Headless terlebih dahulu.' } };
   }
@@ -1467,6 +1475,172 @@ async function handleUpdateApply(data) {
   }
 }
 
+let importBusy = false;
+
+async function handlePickBlendFile() {
+  try {
+    const psCmd = [
+      'Add-Type -AssemblyName System.Windows.Forms',
+      '$dlg = New-Object System.Windows.Forms.OpenFileDialog',
+      '$dlg.Title = "Pilih File .blend untuk Dijadikan Demo Terpandu"',
+      '$dlg.Filter = "Blender Files (*.blend)|*.blend|All Files (*.*)|*.*"',
+      '$dlg.CheckFileExists = $true',
+      'if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.FileName }',
+    ].join('; ');
+    const chosen = await new Promise((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-Command', psCmd],
+        { timeout: 120000, windowsHide: true },
+        (err, stdout) => (err ? reject(err) : resolve(String(stdout || '').trim())),
+      );
+    });
+    if (!chosen) return { status: 200, body: { ok: true, canceled: true } };
+    const stem = path.basename(chosen, path.extname(chosen));
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        canceled: false,
+        path: chosen,
+        suggested_title: prettifySlug(stem),
+        suggested_slug: stem.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'model-import',
+      },
+    };
+  } catch (err) {
+    return { status: 500, body: { ok: false, error: `Gagal membuka dialog file: ${String(err?.message || err)}` } };
+  }
+}
+
+async function handleImportBlend(data) {
+  if (importBusy) {
+    return { status: 409, body: { ok: false, error: 'Proses import .blend lain sedang berjalan.' } };
+  }
+  const rawPath = typeof data?.blend_path === 'string' ? data.blend_path.trim().replace(/^["']|["']$/g, '') : '';
+  if (!rawPath || !rawPath.toLowerCase().endsWith('.blend')) {
+    return { status: 400, body: { ok: false, error: 'Pilih file berekstensi .blend yang valid.' } };
+  }
+  const resolvedBlend = path.resolve(rawPath);
+  if (!existsSync(resolvedBlend)) {
+    return { status: 404, body: { ok: false, error: `File .blend tidak ditemukan: ${resolvedBlend}` } };
+  }
+
+  const rawSlug = typeof data?.slug === 'string' && data.slug.trim()
+    ? data.slug.trim()
+    : path.basename(resolvedBlend, path.extname(resolvedBlend));
+  const slug = rawSlug.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+  if (!slug || slug === '.' || slug === '..') {
+    return { status: 400, body: { ok: false, error: 'Nama folder proyek (slug) tidak valid.' } };
+  }
+
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  mkdirSync(outDir, { recursive: true });
+  const targetDir = path.resolve(outDir, slug);
+  if (!targetDir.toLowerCase().startsWith((path.resolve(outDir) + path.sep).toLowerCase())) {
+    return { status: 400, body: { ok: false, error: 'Folder tujuan tidak valid.' } };
+  }
+  if (existsSync(targetDir) && data?.overwrite !== true) {
+    return { status: 409, body: { ok: false, error: `Folder "${slug}" sudah ada. Ganti nama proyek atau centang timpa (overwrite).` } };
+  }
+
+  const blender = detectBlender(settings.blender_exe, false);
+  if (!blender.found || !blender.exe) {
+    return { status: 400, body: { ok: false, error: 'Blender tidak ditemukan. Atur lokasi blender.exe terlebih dahulu.' } };
+  }
+
+  const importScript = path.join(PLUGIN_ROOT, 'skills', 'blender-guided-demo', 'scripts', 'import_blend_to_demo.py');
+  const checkScript = path.join(PLUGIN_ROOT, 'skills', 'blender-guided-demo', 'scripts', 'run_headless_check.py');
+  if (!existsSync(importScript) || !existsSync(checkScript)) {
+    return { status: 500, body: { ok: false, error: 'Script import_blend_to_demo.py tidak ditemukan di plugin.' } };
+  }
+
+  const title = (typeof data?.title === 'string' && data.title.trim()) ? data.title.trim().slice(0, 120) : prettifySlug(slug);
+  const preset = PRESET_MAP.has(String(data?.preset || '').toLowerCase()) ? String(data.preset).toLowerCase() : settings.detail_preset;
+  const order = ['bottom_up', 'collection', 'size_desc'].includes(data?.order) ? data.order : 'bottom_up';
+  const anim = ['mixed', 'scale', 'slide'].includes(data?.anim) ? data.anim : 'mixed';
+  const frontAxis = ['-Y', '+Y', '+X', '-X'].includes(String(data?.front_axis || '').toUpperCase()) ? String(data.front_axis).toUpperCase() : '-Y';
+  const autoGround = data?.auto_ground !== false;
+
+  const baseFlags = ['--background', '--factory-startup'];
+  if (settings.gpu_backend === 'opengl') baseFlags.push('--gpu-backend', 'opengl');
+
+  const importArgs = [
+    ...baseFlags,
+    '--python', importScript,
+    '--',
+    resolvedBlend,
+    targetDir,
+    `--title=${title}`,
+    `--preset=${preset}`,
+    `--order=${order}`,
+    `--anim=${anim}`,
+    `--front=${frontAxis}`,
+    `--auto-ground=${autoGround ? '1' : '0'}`,
+    `--lang=${settings.language || 'id'}`,
+  ];
+
+  importBusy = true;
+  const startedAt = Date.now();
+  try {
+    const step1 = await new Promise((resolve) => {
+      execFile(blender.exe, importArgs, { timeout: 180000, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+        resolve({
+          exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+          combined: `${stdout || ''}\n${stderr || ''}`,
+        });
+      });
+    });
+
+    const okImport = step1.exitCode === 0 && step1.combined.includes('[IMPORT_BLEND] OK');
+    if (!okImport) {
+      const failLine = step1.combined.split(/\r?\n/).find((l) => l.includes('[IMPORT_BLEND] FAILED')) || `Exit code ${step1.exitCode}`;
+      return { status: 500, body: { ok: false, error: failLine.trim() } };
+    }
+
+    // Verifikasi otomatis headless + buat <slug>_hasil.blend + subtitle SRT & YouTube Chapters!
+    const step2 = await new Promise((resolve) => {
+      execFile(
+        blender.exe,
+        [...baseFlags, '--python', checkScript, '--', targetDir, '--export-srt'],
+        { cwd: targetDir, timeout: 180000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+        (error, stdout, stderr) => {
+          resolve({
+            exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+            combined: `${stdout || ''}\n${stderr || ''}`,
+          });
+        },
+      );
+    });
+
+    const durationS = Math.round(((Date.now() - startedAt) / 1000) * 10) / 10;
+    const qaPassed = step2.exitCode === 0 && step2.combined.includes('[CHECK] ALL_PASSED!');
+    const auditLine = step2.combined.split(/\r?\n/).map((l) => l.trim()).reverse().find((l) => l.startsWith('[AUDIT]')) || '';
+    const okLine = step1.combined.split(/\r?\n/).find((l) => l.includes('[IMPORT_BLEND] OK')) || '';
+    const objsM = okLine.match(/objs=(\d+)/);
+    const stepsM = okLine.match(/steps=(\d+)/);
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        imported: true,
+        slug,
+        title,
+        dir: targetDir,
+        objects_count: objsM ? Number(objsM[1]) : null,
+        total_steps: stepsM ? Number(stepsM[1]) : null,
+        qa_passed: qaPassed,
+        audit_line: auditLine,
+        duration_s: durationS,
+        projects: scanProjects(outDir),
+      },
+    };
+  } finally {
+    importBusy = false;
+  }
+}
+
 function handleOpenFolder(data) {
   const settings = loadSettings();
   const outDir = resolveOutputDir(settings);
@@ -1545,6 +1719,8 @@ async function startSidecarMode() {
   app.api('/api/update-check', async () => jsonRes(await handleUpdateCheck(false)), 'GET');
   app.api('/api/update-apply', async (data) => jsonRes(await handleUpdateApply(data)), 'POST');
   app.api('/api/projects/sync-runtime', (data) => jsonRes(handleSyncRuntime(data)), 'POST');
+  app.api('/api/pick-blend', async () => jsonRes(await handlePickBlendFile()), 'POST');
+  app.api('/api/projects/import-blend', async (data) => jsonRes(await handleImportBlend(data)), 'POST');
   app.api('/api/projects/check', async (data) => jsonRes(await handleCheckProject(data)), 'POST');
   app.api('/api/projects/export-glb', async (data) => jsonRes(await handleExportGlb(data)), 'POST');
   app.api('/api/projects/export-srt', async (data) => jsonRes(await handleExportSrt(data)), 'POST');
@@ -1621,7 +1797,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.8.0',
+            version: PLUGIN_META.version || '0.9.0',
             port,
           },
         });
@@ -1704,6 +1880,12 @@ function startStandaloneHttp() {
       if (method === 'POST' && pathname === '/api/projects/sync-runtime') {
         return sendJson(handleSyncRuntime(await readRequestJson(req)));
       }
+      if (method === 'POST' && pathname === '/api/pick-blend') {
+        return sendJson(await handlePickBlendFile());
+      }
+      if (method === 'POST' && pathname === '/api/projects/import-blend') {
+        return sendJson(await handleImportBlend(await readRequestJson(req)));
+      }
       if (method === 'POST' && pathname === '/api/projects/check') {
         return sendJson(await handleCheckProject(await readRequestJson(req)));
       }
@@ -1746,7 +1928,7 @@ function startStandaloneHttp() {
   server.listen(port, host, () => {
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.8.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.9.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

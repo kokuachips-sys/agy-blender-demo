@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.9.0] — 2026-12-30
+
+### Added
+- **Fitur `+ Import .blend Sendiri` di Galeri Demo Studio** (`import_blend_to_demo.py` + `POST /api/pick-blend` + `POST /api/projects/import-blend`):
+  - Ubah file `.blend` buatan sendiri atau unduhan apa saja menjadi proyek demo terpandu 100% portabel dengan 1 klik (lengkap dialog pilih file Windows native!).
+  - Mempertahankan 100% geometri, UV, modifier, kurva, & material asli via `bpy.data.libraries.load()` — menyusun urutan rakit otomatis (`Bawah → Atas`, `Per Koleksi Outliner`, atau `Besar → Kecil`), gaya animasi (`Campuran`, `Scale Pop`, `Slide`), arah depan (`-Y`/`+Y`/`+X`/`-X`), serta opsi `Auto-Ground z = 0`.
+  - Otomatis merender `renders/contact_sheet.png` 4 sudut, menjalankan verifikasi `run_headless_check.py`, membuat `<slug>_hasil.blend`, serta mengekspor subtitle `.srt` & YouTube Chapters sekaligus!
+- **Deteksi `.blend` Pintar (`findPrimaryBlendFile`)**: proyek hasil import kini otomatis memprioritaskan `*_hasil.blend` di atas `source_model.blend` untuk Export GLB dan Render HQ.
+
 ## [0.8.0] — 2026-12-30
 
 ### Added
