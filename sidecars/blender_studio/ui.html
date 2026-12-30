@@ -204,6 +204,7 @@
   /* Tabs */
   .tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     margin-top: 12px;
     border-bottom: 1px solid var(--bd-border);
@@ -325,7 +326,7 @@
   /* Controls */
   .form-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
     gap: 14px;
   }
   .field {
@@ -536,7 +537,7 @@
   /* Projects Grid */
   .project-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
     gap: 12px;
   }
   .project-card {
@@ -546,6 +547,7 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
+    min-width: 0;
   }
   .project-thumb {
     width: 100%;
@@ -761,11 +763,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.12.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.13.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.12.0 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.13.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -801,7 +803,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.12.0 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.13.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -875,26 +877,27 @@
           <p class="section-desc" id="projectsFolderLabel">Memindai folder output…</p>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="btn btn-primary btn-sm" id="btnToggleImport" type="button">+ Import .blend Sendiri</button>
+          <button class="btn btn-primary btn-sm" id="btnToggleImport" type="button">+ Import Model 3D</button>
+          <button class="btn btn-sm" id="btnCreateSample" type="button">+ Demo Contoh</button>
           <button class="btn btn-primary btn-sm" id="btnSyncAllRuntime" type="button" style="display:none;">Update Engine Semua Demo</button>
           <button class="btn btn-sm" id="btnOpenRootFromGallery" type="button">Buka Folder Output</button>
         </div>
       </div>
 
-      <!-- Inline Import .blend Drawer -->
+      <!-- Inline Universal 3D Model Import Drawer -->
       <div id="importPanel" style="display:none;margin-bottom:14px;padding:14px;border-radius:var(--r-md);background:var(--bd-bg);border:1.5px solid color-mix(in srgb, var(--bd-primary) 35%, var(--bd-card-border));">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;">
           <div>
-            <strong>Import File <code>.blend</code> Buatan Sendiri → Demo Terpandu</strong>
-            <div class="field-hint">Ubah model 3D Blender apa saja menjadi demo langkah-per-langkah + contact sheet + SRT secara headless.</div>
+            <strong>Import Model 3D (<code>.blend / .glb / .gltf / .fbx / .obj / .stl</code>) → Demo Terpandu</strong>
+            <div class="field-hint">Ubah aset 3D buatan sendiri atau unduhan Sketchfab/Mixamo/Meshy/Thingiverse menjadi demo langkah-per-langkah + contact sheet + SRT secara headless.</div>
           </div>
           <button class="btn btn-sm" id="btnCloseImport" type="button">Tutup</button>
         </div>
         <div class="form-grid">
           <div class="field field-full">
-            <div class="field-label"><span>File Sumber (.blend)</span></div>
+            <div class="field-label"><span>File Model 3D Sumber (.blend, .glb, .gltf, .fbx, .obj, .stl)</span></div>
             <div class="input-row">
-              <input type="text" class="text-input" id="impBlendPath" placeholder="C:\path\ke\model_saya.blend" />
+              <input type="text" class="text-input" id="impBlendPath" placeholder="C:\path\ke\model_saya.blend / .glb / .fbx / .obj / .stl" />
               <button type="button" class="btn" id="btnPickBlend">Pilih File…</button>
             </div>
           </div>
@@ -965,7 +968,7 @@
           <input type="text" class="text-input" id="gallerySearch" placeholder="Cari proyek demo…" style="max-width:210px;padding:6px 10px;font-size:12px;" />
           <div class="speed-chips" id="galleryFilters">
             <button type="button" class="chip-btn active" data-gfilter="all">Semua</button>
-            <button type="button" class="chip-btn" data-gfilter="imported">Import .blend</button>
+            <button type="button" class="chip-btn" data-gfilter="imported">Import 3D</button>
             <button type="button" class="chip-btn" data-gfilter="ultra">Ultra</button>
             <button type="button" class="chip-btn" data-gfilter="mp4">Punya MP4</button>
             <button type="button" class="chip-btn" data-gfilter="glb">Punya GLB</button>
@@ -1115,6 +1118,7 @@
     hqResults: new Map(),
     turntableSlugs: new Set(),
     turntableResults: new Map(),
+    sheetSlugs: new Set(),
     galleryQuery: '',
     galleryFilter: 'all',
     confirmUpdate: false,
@@ -1173,7 +1177,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.12.0');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.13.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1443,11 +1447,11 @@
     list.innerHTML = '<div class="project-grid">' + projects.map((p) => {
       const tags = [];
       if (p.total_steps) tags.push(`<span class="pill pill-primary">${p.total_steps} langkah</span>`);
-      if (p.imported) tags.push(`<span class="pill pill-primary">Import .blend</span>`);
+      if (p.imported) tags.push(`<span class="pill pill-primary">Import ${escapeHtml((p.source_format || 'blend').toUpperCase())}</span>`);
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.12.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.13.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -1488,6 +1492,7 @@
       const hqRes = state.hqResults.get(p.slug);
       const isTt = state.turntableSlugs.has(p.slug);
       const ttRes = state.turntableResults.get(p.slug);
+      const isSheet = state.sheetSlugs.has(p.slug);
       const checkBox = checkRes ? `
         <div class="check-result ${checkRes.passed ? 'pass' : 'fail'}">
           ${checkRes.passed
@@ -1563,6 +1568,7 @@
               <button type="button" class="btn btn-sm" data-render-hq="${escapeHtml(p.slug)}" ${(isHq || !p.blend_file) ? 'disabled' : ''}>${isHq ? 'Rendering HQ…' : 'Render HQ'}</button>
               <button type="button" class="btn btn-sm" data-turntable="${escapeHtml(p.slug)}" ${(isTt || !p.blend_file) ? 'disabled' : ''}>${isTt ? 'Merender MP4…' : 'Turntable MP4'}</button>
               ${playMp4Btn}
+              <button type="button" class="btn btn-sm" data-render-sheet="${escapeHtml(p.slug)}" ${(isSheet || !p.blend_file) ? 'disabled' : ''}>${isSheet ? 'Memperbarui…' : 'Update Thumbnail'}</button>
               ${syncOneBtn}
               ${galleryBtn}
               <button type="button" class="btn btn-sm" data-calibrate="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Kalibrasi UI</button>
@@ -1746,6 +1752,30 @@
       btn.addEventListener('click', () => {
         const proj = bySlug.get(btn.dataset.playMp4);
         if (proj) openVideoLightbox(proj);
+      });
+    });
+
+    list.querySelectorAll('[data-render-sheet]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.renderSheet;
+        if (state.sheetSlugs.has(slug)) return;
+        state.sheetSlugs.add(slug);
+        renderProjects();
+        showToast('Merender ulang thumbnail 4 sudut untuk "' + slug + '"…');
+        try {
+          if (state.dirty) await saveDraft(false);
+          const res = await api('/api/projects/render-sheet', 'POST', { project: slug });
+          for (const k of [...state.previewCache.keys()]) {
+            if (k.startsWith(slug + '::')) state.previewCache.delete(k);
+          }
+          if (Array.isArray(res.projects)) state.overview.projects = res.projects;
+          showToast(`Thumbnail "${slug}" diperbarui (${res.duration_s} dtk)!`);
+        } catch (err) {
+          showToast(err.message, 'err');
+        } finally {
+          state.sheetSlugs.delete(slug);
+          renderProjects();
+        }
       });
     });
 
@@ -2260,6 +2290,29 @@
     } finally {
       btn.disabled = false;
       btn.textContent = 'Buat Proyek Demo';
+    }
+  });
+
+  document.getElementById('btnCreateSample').addEventListener('click', async () => {
+    const btn = document.getElementById('btnCreateSample');
+    btn.disabled = true;
+    btn.textContent = 'Membuat Contoh…';
+    showToast('Membuat proyek demo contoh "meja-minimalis-contoh" secara headless…');
+    try {
+      if (state.dirty) await saveDraft(false);
+      const res = await api('/api/projects/create-sample', 'POST', { overwrite: true });
+      for (const k of [...state.previewCache.keys()]) {
+        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
+      }
+      state.overview.projects = res.projects;
+      renderTopbar();
+      renderProjects();
+      showToast(`Demo contoh "${res.slug}" siap dijalankan (${res.duration_s} dtk)!`);
+    } catch (err) {
+      showToast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '+ Demo Contoh';
     }
   });
 

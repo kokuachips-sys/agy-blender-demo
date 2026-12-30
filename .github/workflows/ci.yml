@@ -100,14 +100,18 @@ jobs:
                 assert.equal(cal.calibration.shading_offsets_from_right.RENDERED, 38);
                 const badRepo = await fetch(base + '/api/update-apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo: 'evil/fake' }) });
                 assert.equal(badRepo.status, 400);
-                for (const ep of ['/api/projects/export-glb', '/api/projects/export-srt', '/api/projects/render-hq', '/api/projects/render-turntable', '/api/projects/chapters', '/api/projects/delete', '/api/projects/sync-runtime']) {
+                for (const ep of ['/api/projects/export-glb', '/api/projects/export-srt', '/api/projects/render-hq', '/api/projects/render-turntable', '/api/projects/render-sheet', '/api/projects/chapters', '/api/projects/delete', '/api/projects/sync-runtime']) {
                   const bad = await fetch(base + ep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: '..', confirm: true }) });
                   assert.equal(bad.status, 400, 'Expected 400 on path traversal for ' + ep);
                 }
+                const badSample = await fetch(base + '/api/projects/create-sample', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: '..' }) });
+                assert.equal(badSample.status, 400);
                 const unconfirmedDel = await fetch(base + '/api/projects/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'nonexistent' }) });
                 assert.equal(unconfirmedDel.status, 400);
-                const badImp = await fetch(base + '/api/projects/import-blend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blend_path: 'not_a_blend.txt' }) });
+                const badImp = await fetch(base + '/api/projects/import-blend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blend_path: 'not_a_model.txt' }) });
                 assert.equal(badImp.status, 400);
+                const missGlb = await fetch(base + '/api/projects/import-blend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blend_path: 'C:/nonexistent_demo_test.glb' }) });
+                assert.equal(missGlb.status, 404);
                 // Video path traversal & CSRF Origin guard (v0.12.0)
                 const badVid = await fetch(base + '/api/video?project=..');
                 assert.equal(badVid.status, 400);

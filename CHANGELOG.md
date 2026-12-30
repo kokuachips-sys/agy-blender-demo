@@ -2,6 +2,18 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.13.0] — 2026-12-30
+
+### Added
+- **Universal 3D Model Importer (`+ Import Model 3D`):** `import_blend_to_demo.py` & Blender Demo Studio kini mendukung langsung **`.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, dan `.stl`** memakai importer bawaan Blender 4.x/5.x (0 dependensi eksternal!), lengkap dengan seluruh 10 proteksi edge-case (auto-pack tekstur, bake Empty FBX/GLB, preservasi Armature/pose, auto-split mesh tunggal, auto-center XY + ground Z, multi-material, interior cutaway, & auto front-axis) serta badge format sumber (`Import GLB`, `Import FBX`, `Import OBJ`, `Import STL`).
+- **1-Klik Onboarding `+ Demo Contoh` (`POST /api/projects/create-sample`):** buat proyek contoh siap jalan (`meja-minimalis-contoh`, 13 langkah + Edit Mode + Boolean + PBR + Contact Sheet + SRT) dalam 1 klik langsung dari Galeri tanpa mengetik prompt — cocok untuk pengguna baru di PC lain.
+- **1-Klik `Update Thumbnail` (`render_sheet.py` + `POST /api/projects/render-sheet`):** render ulang `renders/contact_sheet.png` 4 sudut langsung dari `<slug>_hasil.blend` setelah mengedit model manual di Blender, otomatis membersihkan cache pratinjau.
+- **Pembaruan [SECURITY.md](./SECURITY.md) & Cakupan CI (`ci.yml`):** dokumentasi penuh seluruh lapisan keamanan `v0.13.0` + smoke test endpoint baru dan validasi multi-format.
+
+### Fixed
+- **Offset Tab Properties `SURFACE` & `FONT` (`blender_demo_core.py` `v0.13.0`):** kompensasi `-28px` (tanpa tab Particle) kini berlaku untuk `CURVE`, `SURFACE` (NURBS), dan `FONT` (Teks 3D) agar proyeksi kursor UI tetap presisi.
+- **Responsif Panel Sidecar Sempit (`ui.html`):** perbaikan `minmax(min(100%, ...), 1fr)`, `min-width: 0`, dan `flex-wrap` pada tab agar tampilan bersih tanpa scrollbar horizontal di Aux Pane Antigravity yang sempit.
+
 ## [0.12.0] — 2026-12-30
 
 ### Added

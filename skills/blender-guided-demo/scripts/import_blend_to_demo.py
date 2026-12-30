@@ -226,33 +226,43 @@ def _chunk_list(items, max_groups):
     return groups
 
 
-def _count_loose_islands(mesh, limit=120):
-    """Hitung jumlah bagian terpisah (loose islands) secara cepat O(V+E) tanpa mengubah mesh."""
+def _inspect_loose_islands(mesh, limit=120):
+    """Hitung jumlah bagian terpisah (loose islands) & cegah pemecahan palsu pada face datar unwelded (glTF/OBJ)."""
     nv = len(mesh.vertices)
-    if nv == 0:
-        return 0
+    np_ = len(mesh.polygons)
+    if nv == 0 or np_ == 0:
+        return 0, False
     adj = [[] for _ in range(nv)]
     for e in mesh.edges:
         a, b = e.vertices[0], e.vertices[1]
         adj[a].append(b)
         adj[b].append(a)
     visited = bytearray(nv)
-    islands = 0
+    sizes = []
     for i in range(nv):
         if visited[i]:
             continue
-        islands += 1
-        if islands > limit:
-            return islands
+        if len(sizes) >= limit:
+            return len(sizes) + 1, False
         stack = [i]
         visited[i] = 1
+        cnt = 0
         while stack:
             cur = stack.pop()
+            cnt += 1
             for nb in adj[cur]:
                 if not visited[nb]:
                     visited[nb] = 1
                     stack.append(nb)
-    return islands
+        sizes.append(cnt)
+    islands = len(sizes)
+    if islands < 2:
+        return islands, False
+    # Pastikan tiap pulau adalah part 3D nyata (bukan poligon datar unwelded 3-4 titik khas flat-shaded glTF!)
+    med_verts = statistics.median(sizes)
+    avg_polys = float(np_) / float(islands)
+    is_real_parts = (med_verts > 4 and avg_polys >= 4.0)
+    return islands, is_real_parts
 
 
 def _pack_and_localize_assets():
@@ -410,10 +420,10 @@ def _try_auto_split_single_meshes(kept_objs, armature_names):
             updated.append(o)
             continue
 
-        islands = _count_loose_islands(o.data, limit=97)
+        islands, real_loose_parts = _inspect_loose_islands(o.data, limit=97)
         used_mats = {p.material_index for p in o.data.polygons}
         sep_type = None
-        if 2 <= islands <= 96:
+        if real_loose_parts and 2 <= islands <= 96:
             sep_type = "LOOSE"
         elif islands == 1 and 2 <= len(used_mats) <= 32:
             sep_type = "MATERIAL"
@@ -483,8 +493,37 @@ def _detect_front_axis(records, orig_cam_pos, cx, cy, sx, sy):
     return "-Y", "default"
 
 
+def _load_any_3d_source(src_path):
+    """Muat file .blend, .glb, .gltf, .fbx, .obj, atau .stl memakai importer bawaan Blender (0 dependensi)."""
+    ext = os.path.splitext(src_path)[1].lower()
+    if ext == ".blend":
+        bpy.ops.wm.open_mainfile(filepath=src_path)
+        return "blend"
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if ext in (".glb", ".gltf"):
+        bpy.ops.import_scene.gltf(filepath=src_path)
+        return ext.lstrip(".")
+    if ext == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=src_path)
+        return "fbx"
+    if ext == ".obj":
+        if hasattr(bpy.ops.wm, "obj_import"):
+            bpy.ops.wm.obj_import(filepath=src_path)
+        else:
+            bpy.ops.import_scene.obj(filepath=src_path)
+        return "obj"
+    if ext == ".stl":
+        if hasattr(bpy.ops.wm, "stl_import"):
+            bpy.ops.wm.stl_import(filepath=src_path)
+        else:
+            bpy.ops.import_mesh.stl(filepath=src_path)
+        return "stl"
+    raise SystemExit(f"[IMPORT_BLEND] FAILED — format tidak didukung ({ext}). Gunakan .blend, .glb, .gltf, .fbx, .obj, atau .stl.")
+
+
 def _inspect_and_prepare_source_blend(cfg):
-    bpy.ops.wm.open_mainfile(filepath=cfg["source_blend"])
+    source_format = _load_any_3d_source(cfg["source_blend"])
     bpy.context.view_layer.update()
 
     # Tangkap posisi kamera asli sebelum perubahan apa pun (untuk Case 10 Auto Front-Axis)
@@ -911,7 +950,8 @@ def _inspect_and_prepare_source_blend(cfg):
     total_steps = 2 + build_steps + (1 if hero_mesh else 0) + (1 if include_wire else 0) + len(material_groups) + 2
 
     plan = {
-        "schema_version": 2,
+        "schema_version": 3,
+        "source_format": source_format,
         "title": cfg["title"],
         "preset": preset,
         "order": order,
@@ -954,7 +994,7 @@ def _generate_demo_script(plan):
     title_lit = json.dumps(plan.get("title", "Demo Model .blend"), ensure_ascii=False)
     header = (
         f'"""\n'
-        f'model_demo.py — Demo modeling 3D terpandu otomatis dari file .blend pengguna (agy-blender-demo v0.12.0).\n'
+        f'model_demo.py — Demo modeling 3D terpandu otomatis dari model 3D pengguna (agy-blender-demo v0.13.0).\n'
         f'100% portabel: memuat geometri, tekstur packed, Armature/pose, UV, modifier & material asli (DATA/OBJECT).\n'
         f'"""\n'
         f'demo_title = {title_lit}\n'
@@ -1328,7 +1368,7 @@ def main():
         fh.write(_generate_demo_script(plan))
 
     print(
-        f"[IMPORT_BLEND] OK | dir={cfg['out_dir']} | objs={plan['object_count']} | "
+        f"[IMPORT_BLEND] OK | dir={cfg['out_dir']} | fmt={plan.get('source_format', 'blend')} | objs={plan['object_count']} | "
         f"filtered={plan['filtered_helpers_count']} | front={plan['front_axis']}({plan['front_axis_source']}) | "
         f"packed_tex={plan['packed_textures_count']} | steps={plan['total_steps']} | "
         f"chapters={len(plan['chapters']) + 1}",
