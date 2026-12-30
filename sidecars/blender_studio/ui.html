@@ -775,11 +775,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.17.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.18.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.17.0 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.18.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -815,7 +815,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.17.0 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.18.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -1263,7 +1263,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.17.0');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.18.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1434,9 +1434,10 @@
         b.classList.toggle('active', b.dataset.render === rel);
       });
       try {
-        imgEl.src = await fetchPreviewDataUrl(project.slug, rel);
+        const dataUrl = await fetchPreviewDataUrl(project.slug, rel);
+        if (activeFile === rel) imgEl.src = dataUrl;
       } catch (err) {
-        showToast('Gagal memuat gambar: ' + err.message, 'err');
+        if (activeFile === rel) showToast('Gagal memuat gambar: ' + err.message, 'err');
       }
     };
 
@@ -1537,7 +1538,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.17.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.18.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -1684,15 +1685,15 @@
       `;
     }).join('') + '</div>';
 
-    const bySlug = new Map(projects.map((p) => [p.slug, p]));
+    const findProject = (slug) => (state.overview?.projects || []).find((x) => x.slug === slug);
     list.querySelectorAll('[data-thumb-slug]').forEach((el) => {
-      const proj = bySlug.get(el.dataset.thumbSlug);
+      const proj = findProject(el.dataset.thumbSlug);
       if (proj && proj.preview_file) hydratePreview(proj, el);
     });
 
     list.querySelectorAll('[data-gallery]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const proj = bySlug.get(btn.dataset.gallery);
+        const proj = findProject(btn.dataset.gallery);
         if (proj) openLightbox(proj, proj.preview_file);
       });
     });
@@ -1731,10 +1732,14 @@
           if (state.dirty) await saveDraft(false);
           const res = await api('/api/projects/export-glb', 'POST', { project: slug });
           state.exportResults.set(slug, res);
-          const proj = bySlug.get(slug);
-          if (proj && res.exported) {
-            proj.glb_file = res.glb_file;
-            proj.glb_size_mb = res.glb_size_mb;
+          if (Array.isArray(res.projects)) {
+            state.overview.projects = res.projects;
+          } else {
+            const proj = findProject(slug);
+            if (proj && res.exported) {
+              proj.glb_file = res.glb_file;
+              proj.glb_size_mb = res.glb_size_mb;
+            }
           }
           showToast(`Berhasil ekspor ${res.glb_file} (${res.glb_size_mb} MB)`);
         } catch (err) {
@@ -1758,10 +1763,14 @@
           if (state.dirty) await saveDraft(false);
           const res = await api('/api/projects/export-srt', 'POST', { project: slug });
           state.srtResults.set(slug, res);
-          const proj = bySlug.get(slug);
-          if (proj && res.exported) {
-            proj.srt_file = res.srt_file;
-            proj.chapters_file = res.chapters_file;
+          if (Array.isArray(res.projects)) {
+            state.overview.projects = res.projects;
+          } else {
+            const proj = findProject(slug);
+            if (proj && res.exported) {
+              proj.srt_file = res.srt_file;
+              proj.chapters_file = res.chapters_file;
+            }
           }
           showToast(`SRT & Chapters selesai untuk "${slug}" (${res.steps_count} langkah)`);
         } catch (err) {
@@ -1787,11 +1796,15 @@
           if (state.dirty) await saveDraft(false);
           const res = await api('/api/projects/render-hq', 'POST', { project: slug, samples: hqSamples, res: hqResStr });
           state.hqResults.set(slug, res);
-          const proj = bySlug.get(slug);
-          if (proj && res.rendered) {
-            proj.hq_render_file = res.file;
-            if (!proj.extra_renders.includes(res.file)) proj.extra_renders.splice(1, 0, res.file);
-            state.previewCache.delete(slug + '::' + res.file);
+          state.previewCache.delete(slug + '::' + res.file);
+          if (Array.isArray(res.projects)) {
+            state.overview.projects = res.projects;
+          } else {
+            const proj = findProject(slug);
+            if (proj && res.rendered) {
+              proj.hq_render_file = res.file;
+              if (!proj.extra_renders.includes(res.file)) proj.extra_renders.splice(1, 0, res.file);
+            }
           }
           showToast(`Render HQ selesai (${res.duration_s} dtk) — lihat di Galeri Lightbox!`);
         } catch (err) {
@@ -1836,10 +1849,14 @@
             samples: Number(ttSampStr) || 16,
           });
           state.turntableResults.set(slug, res);
-          const proj = bySlug.get(slug);
-          if (proj && res.rendered) {
-            proj.turntable_file = res.mp4_file;
-            proj.turntable_size_mb = res.mp4_size_mb;
+          if (Array.isArray(res.projects)) {
+            state.overview.projects = res.projects;
+          } else {
+            const proj = findProject(slug);
+            if (proj && res.rendered) {
+              proj.turntable_file = res.mp4_file;
+              proj.turntable_size_mb = res.mp4_size_mb;
+            }
           }
           showToast(`Turntable MP4 selesai (${res.mp4_size_mb} MB · ${res.duration_s} dtk) — klik Putar MP4!`);
         } catch (err) {
@@ -1854,7 +1871,7 @@
 
     list.querySelectorAll('[data-play-mp4]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const proj = bySlug.get(btn.dataset.playMp4);
+        const proj = findProject(btn.dataset.playMp4);
         if (proj) openVideoLightbox(proj);
       });
     });
@@ -2308,7 +2325,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.17.0'}.json`;
+      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.18.0'}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();

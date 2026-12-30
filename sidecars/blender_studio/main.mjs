@@ -171,7 +171,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.17.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.18.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -364,6 +364,17 @@ const WINDOWS_RESERVED_SLUG_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 function isReservedWindowsSlug(slug) {
   return WINDOWS_RESERVED_SLUG_RE.test(String(slug || '').trim());
+}
+
+function sanitizeSlug(raw, isAutoDerived = false) {
+  const slug = String(raw || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+  if (!slug || slug === '.' || slug === '..') {
+    return isAutoDerived ? 'model-import' : '';
+  }
+  if (isReservedWindowsSlug(slug)) {
+    return isAutoDerived ? `${slug}-model` : '';
+  }
+  return slug;
 }
 
 function isPathInsideReal(baseDir, targetPath, allowEqual = false) {
@@ -644,7 +655,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.17.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.18.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -704,7 +715,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.17.0',
+      version: PLUGIN_META.version || '0.18.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1073,6 +1084,7 @@ async function handleExportGlb(data) {
         glb_size_mb: glbSizeMb,
         objects_count: objsMatch ? Number(objsMatch[1]) : null,
         duration_s: durationS,
+        projects: scanProjects(outDir),
       },
     };
   } finally {
@@ -1095,7 +1107,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.17.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.18.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1276,7 +1288,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.17.0'),
+      plugin_version: String(PLUGIN_META.version || '0.18.0'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1369,6 +1381,7 @@ async function handleExportSrt(data) {
         chapters_count: chapM ? Number(chapM[1]) : null,
         total_s: totM ? Number(totM[1]) : null,
         duration_s: durationS,
+        projects: scanProjects(outDir),
       },
     };
   } finally {
@@ -1482,6 +1495,7 @@ async function handleRenderHq(data) {
         engine: engM ? engM[1] : 'CYCLES',
         device: devM ? devM[1] : 'CPU',
         duration_s: durationS,
+        projects: scanProjects(outDir),
       },
     };
   } finally {
@@ -1590,6 +1604,7 @@ async function handleRenderTurntable(data) {
         fps,
         res: resStr,
         duration_s: durationS,
+        projects: scanProjects(outDir),
       },
     };
   } finally {
@@ -1732,6 +1747,7 @@ async function handleCreateSampleDemo(data) {
   if (existsSync(targetDir) && data?.overwrite !== true) {
     return { status: 409, body: { ok: false, error: `Folder contoh "${slug}" sudah ada di Galeri.` } };
   }
+  const existedBefore = existsSync(targetDir);
 
   const blender = detectBlender(settings.blender_exe, false);
   if (!blender.found || !blender.exe) {
@@ -1803,6 +1819,9 @@ async function handleCreateSampleDemo(data) {
     const durationS = Math.round(((Date.now() - startedAt) / 1000) * 10) / 10;
     const qaPassed = qaRes.exitCode === 0 && qaRes.combined.includes('[CHECK] ALL_PASSED!');
     if (!qaPassed && !sheetOk) {
+      if (!existedBefore) {
+        try { rmSync(targetDir, { recursive: true, force: true }); } catch {}
+      }
       return {
         status: 500,
         body: {
@@ -1848,7 +1867,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.17.0'),
+        plugin_version: String(PLUGIN_META.version || '0.18.0'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -2312,11 +2331,16 @@ async function handlePickBlendFile() {
   try {
     const psCmd = [
       'Add-Type -AssemblyName System.Windows.Forms',
+      '$top = New-Object System.Windows.Forms.Form',
+      '$top.TopMost = $true',
+      '$top.ShowInTaskbar = $false',
+      '$top.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen',
+      '$top.Size = New-Object System.Drawing.Size(1, 1)',
       '$dlg = New-Object System.Windows.Forms.OpenFileDialog',
       '$dlg.Title = "Pilih Model 3D (.blend / .glb / .gltf / .fbx / .obj / .stl)"',
       '$dlg.Filter = "3D Models (*.blend;*.glb;*.gltf;*.fbx;*.obj;*.stl)|*.blend;*.glb;*.gltf;*.fbx;*.obj;*.stl|Blender (*.blend)|*.blend|glTF / GLB (*.glb;*.gltf)|*.glb;*.gltf|FBX (*.fbx)|*.fbx|OBJ (*.obj)|*.obj|STL (*.stl)|*.stl|All Files (*.*)|*.*"',
       '$dlg.CheckFileExists = $true',
-      'if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.FileName }',
+      'try { if ($dlg.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.FileName } } finally { $top.Dispose() }',
     ].join('; ');
     const chosen = await new Promise((resolve, reject) => {
       execFile(
@@ -2335,7 +2359,7 @@ async function handlePickBlendFile() {
         canceled: false,
         path: chosen,
         suggested_title: prettifySlug(stem),
-        suggested_slug: stem.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'model-import',
+        suggested_slug: sanitizeSlug(stem, true),
       },
     };
   } catch (err) {
@@ -2359,11 +2383,12 @@ async function handleImportBlend(data) {
     return { status: 404, body: { ok: false, error: `File model 3D tidak ditemukan: ${resolvedBlend}` } };
   }
 
-  const rawSlug = typeof data?.slug === 'string' && data.slug.trim()
+  const hasExplicitSlug = typeof data?.slug === 'string' && Boolean(data.slug.trim());
+  const rawSlug = hasExplicitSlug
     ? data.slug.trim()
     : path.basename(resolvedBlend, path.extname(resolvedBlend));
-  const slug = rawSlug.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
-  if (!slug || slug === '.' || slug === '..' || isReservedWindowsSlug(slug)) {
+  const slug = sanitizeSlug(rawSlug, !hasExplicitSlug);
+  if (!slug) {
     return { status: 400, body: { ok: false, error: 'Nama folder proyek (slug) tidak valid atau memakai nama khusus Windows.' } };
   }
 
@@ -2380,7 +2405,8 @@ async function handleImportBlend(data) {
   if (!targetDir.toLowerCase().startsWith((path.resolve(outDir) + path.sep).toLowerCase())) {
     return { status: 400, body: { ok: false, error: 'Folder tujuan tidak valid.' } };
   }
-  if (existsSync(targetDir) && data?.overwrite !== true) {
+  const existedBefore = existsSync(targetDir);
+  if (existedBefore && data?.overwrite !== true) {
     return { status: 409, body: { ok: false, error: `Folder "${slug}" sudah ada. Ganti nama proyek atau centang timpa (overwrite).` } };
   }
 
@@ -2442,6 +2468,9 @@ async function handleImportBlend(data) {
 
     const okImport = step1.exitCode === 0 && step1.combined.includes('[IMPORT_BLEND] OK');
     if (!okImport) {
+      if (!existedBefore) {
+        try { rmSync(targetDir, { recursive: true, force: true }); } catch {}
+      }
       const failLine = step1.combined.split(/\r?\n/).find((l) => l.includes('[IMPORT_BLEND] FAILED')) || `Exit code ${step1.exitCode}`;
       return { status: 500, body: { ok: false, error: failLine.trim() } };
     }
@@ -2713,7 +2742,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.17.0',
+            version: PLUGIN_META.version || '0.18.0',
             port,
           },
         });
@@ -2939,7 +2968,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.17.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.18.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

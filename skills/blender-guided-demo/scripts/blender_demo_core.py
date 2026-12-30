@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.17.0 — Hardening v3: sanitize_render_scene() Anti-Perangkap Border/VSE/DOF, Symlink Sandbox & GN 5.x:
+Versi: 0.18.0 — Hardening v4: Framing Eksak Vertikal/Mikro (2cm–200m), Auto-Cleanup & UI Anti-Race:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.17.0"
+CORE_VERSION = "0.18.0"
 
 _I18N = {
     "id": {
@@ -460,13 +460,45 @@ def compute_bounds(targets, include_hidden=False):
     max_v = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
     center = (min_v + max_v) * 0.5
     size = max_v - min_v
-    radius = max(0.02, size.length * 0.5)
+    radius = max(0.002, size.length * 0.5)
     return {"min": min_v, "max": max_v, "center": center, "size": size, "radius": radius}
 
 
 def recommended_orbit_distance(radius, margin=1.55, fov_deg=44.0):
     half_fov = math.radians(max(12.0, fov_deg * 0.5))
-    return max(0.18, (radius * margin) / math.tan(half_fov))
+    return max(0.03, (radius * margin) / math.tan(half_fov))
+
+
+def recommended_camera_distance(bounds, res=(1920, 1080), view_dir=(0.62, -0.70, 0.36), margin=1.28, lens_mm=50.0, sensor_w=36.0):
+    """Hitung jarak kamera eksak dari proyeksi AABB terhadap FOV horizontal & vertikal (aman utk gedung tinggi & cincin 2 cm)."""
+    rw = max(1.0, float(res[0]))
+    rh = max(1.0, float(res[1]))
+    if rh > rw:
+        tan_v = (float(sensor_w) * 0.5) / max(1.0, float(lens_mm))
+        tan_h = tan_v * (rw / rh)
+    else:
+        tan_h = (float(sensor_w) * 0.5) / max(1.0, float(lens_mm))
+        tan_v = tan_h * (rh / rw)
+
+    vdir = Vector(view_dir)
+    if vdir.length < 1e-6:
+        vdir = Vector((0.62, -0.70, 0.36))
+    vdir.normalize()
+    world_up = Vector((0.0, 0.0, 1.0))
+    if abs(vdir.dot(world_up)) > 0.995:
+        world_up = Vector((0.0, 1.0, 0.0))
+    cam_right = world_up.cross(vdir).normalized()
+    cam_up = vdir.cross(cam_right).normalized()
+
+    sz = bounds["size"]
+    hx, hy, hz = sz.x * 0.5, sz.y * 0.5, sz.z * 0.5
+    max_r = abs(cam_right.x) * hx + abs(cam_right.y) * hy + abs(cam_right.z) * hz
+    max_u = abs(cam_up.x) * hx + abs(cam_up.y) * hy + abs(cam_up.z) * hz
+    max_d = abs(vdir.x) * hx + abs(vdir.y) * hy + abs(vdir.z) * hz
+
+    dist_h = (max_r * float(margin)) / max(1e-4, tan_h) + max_d
+    dist_v = (max_u * float(margin)) / max(1e-4, tan_v) + max_d
+    return max(0.03, dist_h, dist_v)
 
 
 _FRONT_AXIS_YAW_DEG = {
@@ -627,7 +659,7 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
     if b["size"].length < 1e-6:
         b = compute_bounds(col_model, include_hidden=True)
     center = b["center"]
-    r = max(0.25, b["radius"])
+    r = max(0.005, b["radius"])
     st = str(stage).lower()
     created = []
 
@@ -696,10 +728,17 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
             cam_data.lens = 50.0
             cam_obj = bpy.data.objects.new(cam_name, cam_data)
             link_to_col(cam_obj, col_studio)
-        cam_obj.data.clip_start = max(0.0005, min(0.05, r * 0.002))
-        cam_obj.data.clip_end = max(1000.0, r * 140.0)
-        dist = recommended_orbit_distance(r, margin=1.50, fov_deg=39.6)
         cam_dir = _rotate_vec_for_front_axis((0.62, -0.70, 0.36), front_axis).normalized()
+        dist = recommended_camera_distance(
+            b,
+            res=(bpy.context.scene.render.resolution_x, bpy.context.scene.render.resolution_y),
+            view_dir=cam_dir,
+            margin=1.28,
+            lens_mm=float(getattr(cam_obj.data, "lens", 50.0) or 50.0),
+            sensor_w=float(getattr(cam_obj.data, "sensor_width", 36.0) or 36.0),
+        )
+        cam_obj.data.clip_start = max(0.0002, min(0.05, dist * 0.002))
+        cam_obj.data.clip_end = max(1000.0, dist * 25.0)
         cam_obj.location = center + cam_dir * dist
         cam_obj.rotation_euler = (center - cam_obj.location).to_track_quat("-Z", "Y").to_euler()
         bpy.context.scene.camera = cam_obj
@@ -917,13 +956,14 @@ def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine=
     if b["size"].length < 1e-6:
         b = compute_bounds(targets, include_hidden=True)
     center = b["center"]
-    dist = recommended_orbit_distance(b["radius"], margin=margin, fov_deg=39.6)
+    lens_mm = float(getattr(cam.data, "lens", 50.0) or 50.0)
+    sensor_w = float(getattr(cam.data, "sensor_width", 36.0) or 36.0)
 
     raw_views = [
         ("front34", (-0.65, -0.72, 0.28) if str(front_axis).upper() == "+Y" else (0.62, -0.70, 0.36), 1.00),
         ("back34", (0.65, 0.72, 0.28) if str(front_axis).upper() == "+Y" else (-0.62, 0.70, 0.36), 1.00),
-        ("side", (1.00, 0.00, 0.10), 1.05),
-        ("top34", (-0.48, -0.56, 0.68) if str(front_axis).upper() == "+Y" else (0.42, -0.58, 0.72), 1.08),
+        ("side", (1.00, 0.00, 0.10), 1.04),
+        ("top34", (-0.48, -0.56, 0.68) if str(front_axis).upper() == "+Y" else (0.42, -0.58, 0.72), 1.06),
     ]
     views = [(tag, _rotate_vec_for_front_axis(vec, front_axis).normalized(), dm) for tag, vec, dm in raw_views]
 
@@ -937,7 +977,10 @@ def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine=
     tile_paths = []
     try:
         for tag, vec, dmult in views:
-            cam.location = center + vec * (dist * dmult)
+            d_view = recommended_camera_distance(b, res=tile_size, view_dir=vec, margin=margin, lens_mm=lens_mm, sensor_w=sensor_w) * dmult
+            cam.data.clip_start = max(0.0002, min(0.05, d_view * 0.002))
+            cam.data.clip_end = max(1000.0, d_view * 25.0)
+            cam.location = center + vec * d_view
             cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
             tp = f"{base}__tile_{tag}.png"
             sc.render.filepath = tp
@@ -1008,8 +1051,18 @@ def render_detail_shot(targets, out_path, view_dir=(0.62, -0.70, 0.36), margin=1
         if b["size"].length < 1e-6:
             b = compute_bounds(targets, include_hidden=True)
         center = b["center"]
-        dist = recommended_orbit_distance(b["radius"], margin=margin, fov_deg=39.6)
-        cam.location = center + Vector(view_dir).normalized() * dist
+        vdir = Vector(view_dir).normalized()
+        dist = recommended_camera_distance(
+            b,
+            res=res,
+            view_dir=vdir,
+            margin=margin,
+            lens_mm=float(getattr(cam.data, "lens", 50.0) or 50.0),
+            sensor_w=float(getattr(cam.data, "sensor_width", 36.0) or 36.0),
+        )
+        cam.data.clip_start = max(0.0002, min(0.05, dist * 0.002))
+        cam.data.clip_end = max(1000.0, dist * 25.0)
+        cam.location = center + vdir * dist
         cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
         sc.render.engine = engine
         sc.render.resolution_x = res[0]

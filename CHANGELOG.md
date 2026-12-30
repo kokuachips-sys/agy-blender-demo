@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.18.0] — 2026-12-30
+
+### Fixed & Upgraded (5 Perbaikan Framing Ekstrem, Ketahanan Import & Polish UI)
+- **Framing Kamera Proyeksi AABB Eksak untuk Model Vertikal Tinggi & Mikro 2 cm (`blender_demo_core.py` `v0.18.0`, `render_hq.py`, `import_blend_to_demo.py`):** menambahkan `core.recommended_camera_distance()` yang memproyeksikan AABB penuh terhadap FOV horizontal & vertikal (`sensor_fit="AUTO"`), dipakai seragam di `render_4angle_contact_sheet()`, `render_detail_shot()`, `setup_studio_stage()`, & `render_hq.py` — menara `180 m`, karakter/mecha berdiri tinggi, maupun cincin mikro `2 cm` (`radius >= 0.002 m`, `dist >= 0.03 m`) kini pas sempurna di bingkai tanpa terpotong.
+- **Auto-Cleanup Folder Saat Import / Sample Gagal (`import_blend_to_demo.py`, `main.mjs`):** menunda pembuatan folder output di importer sampai validasi objek lulus, dan menghapus otomatis folder baru setengah jadi bila `import-blend` atau `create-sample` gagal agar tidak meninggalkan folder kosong yang memblokir percobaan ulang (`409`).
+- **Auto-Slug Aman untuk Nama File Non-Latin & Reserved Windows (`main.mjs`):** menambahkan `sanitizeSlug(raw, isAutoDerived)` — menolak `400` bila user secara eksplisit mengetik slug ilegal/reserved (`con`/`nul`), namun fallback aman ke `model-import` / `<stem>-model` saat diturunkan otomatis dari nama file (seperti `模型.blend` atau `con.blend`, termasuk saran `Pilih File…`).
+- **Dialog `Pilih File…` Selalu Tampil di Depan Browser (`main.mjs`):** memakai dummy owner `Form` berproperti `TopMost = $true` & `ShowInTaskbar = $false` (dengan `finally { $top.Dispose() }`) agar `OpenFileDialog` tidak lagi tersembunyi di belakang jendela browser Windows 10/11.
+- **Eliminasi Stale State & Async Race di Studio UI (`ui.html`, `main.mjs`):** endpoint `export-glb`, `export-srt`, `render-hq`, & `render-turntable` kini mengembalikan daftar `projects` segar; `ui.html` mengganti closure `bySlug` usang dengan `findProject(slug)` segar serta menambah guard `activeFile === rel` pada `openLightbox()` saat berpindah tab render dengan cepat.
+
 ## [0.17.0] — 2026-12-30
 
 ### Fixed & Hardened (7 Perbaikan Kritis & Keamanan dari Torture-Test Blender 5.3 & Symlink Audit)

@@ -169,21 +169,23 @@ def _ensure_camera_clip_and_floor(cam, res_x, res_y):
     cam.data.clip_start = max(0.0005, min(0.05, r * 0.002))
     cam.data.clip_end = max(1500.0, r * 320.0)
 
-    # Kompensasi FOV horizontal pada resolusi portrait (mis. 9:16 Shorts/Reels) agar kiri-kanan model tidak terpotong
-    if res_y > res_x:
-        lens_mm = float(getattr(cam.data, "lens", 50.0) or 50.0)
-        sensor_w = float(getattr(cam.data, "sensor_width", 36.0) or 36.0)
-        tan_v = (sensor_w * 0.5) / max(1.0, lens_mm)
-        tan_h = tan_v * (float(res_x) / max(1.0, float(res_y)))
-        hx, hy, hz = size.x * 0.5, size.y * 0.5, size.z * 0.5
-        r_xy = math.hypot(hx, hy)
-        need_dist = max(0.30, (r_xy * 1.24) / max(1e-4, tan_h), (hz * 1.28) / max(1e-4, tan_v))
-        vec = cam.location - center
-        if vec.length < 1e-4:
-            vec = Vector((0.62, -0.70, 0.36))
-        if vec.length < need_dist:
-            cam.location = center + vec.normalized() * need_dist
-            cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
+    # Pastikan model vertikal tinggi (gedung/karakter) maupun resolusi portrait 9:16 pas di dalam bingkai tanpa terpotong
+    vec = cam.location - center
+    if vec.length < 1e-4:
+        vec = Vector((0.62, -0.70, 0.36))
+    need_dist = core.recommended_camera_distance(
+        {"size": size, "center": center, "radius": r},
+        res=(res_x, res_y),
+        view_dir=vec,
+        margin=1.24 if res_y > res_x else 1.18,
+        lens_mm=float(getattr(cam.data, "lens", 50.0) or 50.0),
+        sensor_w=float(getattr(cam.data, "sensor_width", 36.0) or 36.0),
+    )
+    if vec.length < need_dist:
+        cam.location = center + vec.normalized() * need_dist
+        cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
+        cam.data.clip_start = max(0.0002, min(0.05, need_dist * 0.002))
+        cam.data.clip_end = max(1500.0, need_dist * 25.0)
 
     floor_obj = bpy.data.objects.get("Lantai_Studio")
     if floor_obj is not None and floor_obj.type == "MESH":

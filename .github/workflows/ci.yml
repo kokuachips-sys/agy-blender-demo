@@ -221,6 +221,13 @@ jobs:
                     assert.equal(calMerge.calibration.props_tabs_from_top.OBJECT, 277);
                     assert.equal(calMerge.calibration.props_tabs_from_top.WORLD, 199);
                     await fetch(base + '/api/calibration/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                    // Regression tests (v0.18.0): explicit reserved slug still 400, auto-derived slug from reserved/non-latin filename passes validation cleanly (reaches Blender check, not 400 slug error)
+                    const dummyCon = path.join(secretOut, 'con.blend');
+                    fs.writeFileSync(dummyCon, 'x');
+                    const explCon = await fetch(base + '/api/projects/import-blend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blend_path: dummyCon, slug: 'con' }) });
+                    assert.equal(explCon.status, 400, 'Explicit reserved slug must stay 400');
+                    const autoCon = await fetch(base + '/api/projects/import-blend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blend_path: dummyCon, slug: '' }) });
+                    assert.ok(autoCon.status !== 400 || !(await autoCon.clone().text()).includes('slug'), 'Auto-derived slug from con.blend must not fail slug validation');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

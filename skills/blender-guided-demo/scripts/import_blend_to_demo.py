@@ -1287,7 +1287,7 @@ class ImportedBlendDemoDirector(core.DemoDirector):
         core.set_viewport_shading("SOLID")
         b = PLAN["bounds"]
         center = tuple(b["center"])
-        radius = max(0.015, float(b["radius"]))
+        radius = max(0.002, float(b["radius"]))
         core.configure_viewport_clip(radius)
 
         interior_mode = bool(PLAN.get("interior_mode"))
@@ -1518,8 +1518,8 @@ def main():
     if not os.path.isfile(cfg["source_blend"]):
         raise SystemExit(f"[IMPORT_BLEND] FAILED — file .blend tidak ditemukan: {cfg['source_blend']}")
 
-    os.makedirs(cfg["out_dir"], exist_ok=True)
     plan = _inspect_and_prepare_source_blend(cfg)
+    os.makedirs(cfg["out_dir"], exist_ok=True)
 
     for rf in ("blender_demo_core.py", "blender_demo_materials.py", "Jalankan Demo.bat"):
         src_rf = os.path.join(SCRIPT_DIR, rf)
