@@ -2,6 +2,20 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.10.0] — 2026-12-30
+
+### Added & Hardened (Universal `.blend` Importer — 10 Edge-Case Protections)
+1. **Auto-Pack Tekstur Eksternal & Localize Linked Libraries:** setiap gambar eksternal yang ada di disk otomatis di-pack ke dalam salinan `source_model.blend` (plus `make_local` untuk library tertaut) agar model portabel **bebas pink magenta** saat dipindah folder/PC.
+2. **Preservasi `EMPTY` Parent (Import GLB/FBX) & `ARMATURE` Rig Karakter:** mem-bake `matrix_world` objek ber-parent `Empty` agar rotasi/skala import FBX/GLB tetap utuh, serta ikut menyertakan `Armature` (tulang tersembunyi) dengan pose beku agar karakter rigged tidak kembali ke T-pose.
+3. **Penanganan Single Joined Mesh (`--auto-split=1`):** bila model hanya terdiri dari 1–3 mesh utuh, otomatis dipecah per bagian terpisah (*loose parts*, 2–96 bagian) atau per slot material; untuk mesh organik tunggal (*sculpt*), otomatis beralih ke animasi **`add_mesh_build_phase` (face-by-face)**.
+4. **Auto-Center XY + Auto-Ground Z + Scale-Invariant Floor Filter + Auto Viewport Clip (`configure_viewport_clip`):** memusatkan model yang jauh dari origin `(0, 0)`, menyaring lantai studio datar outlier secara relatif terhadap skala model (aman dari cincin mm hingga gedung ratusan meter), dan menyesuaikan `clip_start`/`clip_end` viewport & kamera otomatis.
+5. **Preservasi Multi-Material (`poly.material_index`) & Slot Link `OBJECT`/`DATA` + Scale Negatif Aman:** penggantian clay sementara menggunakan override slot in-place (tanpa `data.materials.clear()`) sehingga pembagian multi-material dan slot `OBJECT` tetap 100% utuh; `add_scale_reveal_phase` kini sign-aware (`copysign`) agar objek ber-scale negatif (`-1.0`) tidak pernah gepeng terbalik melewati 0.
+6. **Collection Instance Realization & Geometry Nodes Safety:** otomatis merealisasikan `Empty` bertipe `COLLECTION` instance agar aset kitbash tidak hilang, serta mengecualikan objek bermodifier `NODES` dari Edit Mode.
+7. **Netralisasi Keyframe `Action`, Locked Transforms, & Constraint Pengunci:** membekukan pose saat ini lalu membersihkan F-Curve/constraint (`Copy Location`, `Limit Location`, `Follow Path`, `Child Of`) & kunci transform pada salinan `source_model.blend` agar animasi rakit `slide`/`scale` berjalan bebas.
+8. **Safe Edit-Mode Polycount Cap (`≤ 25.000` poligon) & Auto Subsurf Preview:** mencegah lag/freeze saat masuk Edit Mode pada mesh sculpt ratusan ribu poligon dan menurunkan level viewport Subsurf selama fase rakit lalu memulihkannya sebelum Rendered.
+9. **Mode Interior / Cutaway Plafon (`--interior=1`):** mendeteksi otomatis plafon/atap untuk cutaway saat showcase & contact sheet, mempertahankan lampu asli di dalam ruangan (`POINT`/`SPOT`/`AREA`), dan menurunkan `Lantai_Studio` sedikit agar bebas *z-fighting*.
+10. **Auto-Deteksi Arah Depan (`--front=auto`, Default Baru di Studio):** menebak otomatis arah depan (`-Y`/`+Y`/`+X`/`-X`) dari posisi kamera asli `.blend` atau semantik nama objek depan/belakang.
+
 ## [0.9.1] — 2026-12-30
 
 ### Fixed & Improved

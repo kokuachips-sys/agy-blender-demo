@@ -761,11 +761,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.9.1</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.10.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.9.1 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.10.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -801,7 +801,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.9.1 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.10.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -923,7 +923,8 @@
                 <option value="scale">Scale Pop</option>
                 <option value="slide">Slide Exploded-View</option>
               </select>
-              <select class="text-input" id="impFront" style="max-width:110px;">
+              <select class="text-input" id="impFront" style="max-width:130px;">
+                <option value="AUTO" selected>Otomatis (Auto)</option>
                 <option value="-Y">Depan -Y</option>
                 <option value="+Y">Depan +Y</option>
                 <option value="+X">Depan +X</option>
@@ -933,10 +934,20 @@
           </div>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px;flex-wrap:wrap;">
-          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="impAutoGround" checked />
-            <span>Auto-ground model menempel lantai <code>z = 0</code></span>
-          </label>
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+              <input type="checkbox" id="impAutoGround" checked />
+              <span>Auto-ground <code>z=0</code> &amp; pusat XY</span>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+              <input type="checkbox" id="impAutoSplit" checked />
+              <span>Auto-pecah jika 1 mesh utuh</span>
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+              <input type="checkbox" id="impInterior" />
+              <span>Mode Interior / Cutaway plafon</span>
+            </label>
+          </div>
           <div style="display:flex;gap:8px;align-items:center;">
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--bd-fg-muted);cursor:pointer;">
               <input type="checkbox" id="impOverwrite" />
@@ -1982,6 +1993,9 @@
         anim: document.getElementById('impAnim').value,
         front_axis: document.getElementById('impFront').value,
         auto_ground: document.getElementById('impAutoGround').checked,
+        auto_center: document.getElementById('impAutoGround').checked,
+        auto_split: document.getElementById('impAutoSplit').checked,
+        interior: document.getElementById('impInterior').checked,
         overwrite: document.getElementById('impOverwrite').checked,
       });
       state.overview.projects = res.projects;
@@ -1990,7 +2004,11 @@
       importStatusBox.style.background = '';
       importStatusBox.style.color = '';
       importStatusBox.className = 'check-result ' + (res.qa_passed ? 'pass' : 'fail');
-      importStatusBox.innerHTML = `Berhasil mengimpor <strong>${escapeHtml(res.title)}</strong> (${res.objects_count} objek · ${res.total_steps} langkah · ${res.duration_s} dtk)<br/>${escapeHtml(res.audit_line || (res.qa_passed ? '[CHECK] ALL_PASSED!' : 'Perlu cek manual'))}`;
+      const extraMeta = [
+        res.front_axis ? 'Depan: ' + res.front_axis : '',
+        res.packed_textures ? res.packed_textures + ' tekstur di-pack' : '',
+      ].filter(Boolean).join(' · ');
+      importStatusBox.innerHTML = `Berhasil mengimpor <strong>${escapeHtml(res.title)}</strong> (${res.objects_count} objek · ${res.total_steps} langkah · ${res.duration_s} dtk${extraMeta ? ' · ' + escapeHtml(extraMeta) : ''})<br/>${escapeHtml(res.audit_line || (res.qa_passed ? '[CHECK] ALL_PASSED!' : 'Perlu cek manual'))}`;
       showToast(`Proyek "${res.slug}" berhasil dibuat dan masuk Galeri!`);
     } catch (err) {
       importStatusBox.style.background = '';

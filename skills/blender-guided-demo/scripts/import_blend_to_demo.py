@@ -1,22 +1,23 @@
 """
-import_blend_to_demo.py — Konverter cerdas file .blend buatan sendiri menjadi proyek demo terpandu
-agy-blender-demo 100% portabel (berjalan penuh di background --background tanpa GUI!).
+import_blend_to_demo.py — Konverter universal file .blend buatan sendiri menjadi proyek demo
+terpandu agy-blender-demo 100% portabel (berjalan penuh di background --background tanpa GUI!).
 
-Versi 0.9.1 — Smart Game-Ready & Studio Asset Filter:
-  - Otomatis menyaring lantai studio (Studio_Ground_Plane 80m, backdrop, cyclorama), kamera/lampu
-    studio, serta collision hull game-engine (UCX_*, UBX_*, USP_*, UCP_*, COL_*, *Collision*,
-    objek hide_render=True atau display_type WIRE/BOUNDS) agar framing selalu besar & akurat!
-  - Deteksi outlier lantai datar geometris (dim.z < 0.05 & span > 3.5x median model).
-  - Urutan rakit "smart" (default): otomatis menghormati koleksi Outliner terstruktur (sasis/roda ->
-    bodi/kabin -> struktur utama -> detail atas -> lampu RGB/LED & logo terakhir agar tidak melayang!).
-  - Framing hero ketat (margin=1.22), transisi kamera sinematik antar-bab, pemilihan hero_mesh
-    struktural untuk Edit Mode, pemulihan material asli bertahap (hingga 3 tahap: Bodi -> Hardware ->
-    Emisi RGB/Kaca), serta pencahayaan studio adaptif bila model punya banyak material emisi RGB.
+Versi 0.10.0 — Universal .blend Importer & 10 Edge-Case Hardening:
+  1. Auto-Pack Tekstur Eksternal & Localize Library: cegah model berubah pink magenta saat portabel.
+  2. Preservasi Parent EMPTY & ARMATURE: bake transform Empty GLB/FBX & pertahankan pose karakter rigged.
+  3. Single Joined Mesh Auto-Split / Face-by-Face Mesh Build: pecah bagian loose/material atau pakai DemoBuild.
+  4. Auto-Center XY + Auto-Ground Z + Scale-Invariant Floor Filter + Auto Viewport Clip (mm s/d ratusan meter).
+  5. Multi-Material & OBJECT-Link Slot Preservation (tanpa merusak poly.material_index) + Scale Negatif aman.
+  6. Collection Instance Realization & Geometry Nodes Safety (hindari Edit Mode pada placeholder GN).
+  7. Netralisasi Keyframe Action, Locked Transforms, & Constraint Pengunci sambil menjaga pose saat ini.
+  8. Safe Edit-Mode Polycount Cap (<= 25k poly) + Auto Subsurf Preview agar bebas lag/freeze.
+  9. Mode Interior / Cutaway (--interior=1): sembunyikan plafon/atap saat showcase & pertahankan lampu ruangan.
+ 10. Auto-Deteksi Arah Depan (--front=auto): baca posisi kamera asli .blend atau semantik bagian depan/belakang.
 
 Pemakaian:
   blender --background --factory-startup --gpu-backend opengl --python import_blend_to_demo.py -- \
       <source.blend> <out_project_dir> [--title="Nama"] [--preset=ultra] [--order=smart] \
-      [--anim=mixed] [--front=-Y] [--auto-ground=1]
+      [--anim=mixed] [--front=auto] [--auto-ground=1] [--auto-center=1] [--auto-split=1] [--interior=0]
 """
 import json
 import math
@@ -44,7 +45,7 @@ PRESET_TARGET_STEPS = {
     "ultra": 88,
 }
 
-# Kata kunci koleksi non-model (hati-hati: JANGAN masukkan 'lighting' karena bisa berisi RGB_LIGHTING fisik!)
+# Kata kunci koleksi non-model (JANGAN masukkan 'lighting' karena bisa berisi 11_RGB_LIGHTING fisik!)
 _EXCLUDED_COL_TOKENS = (
     "studio", "camera", "collision", "collider", "backdrop", "cyclorama",
     "stage", "cutter", "boolean", "proxy", "helper", "rig_widget", "reference",
@@ -61,6 +62,14 @@ _EXCLUDED_OBJ_TOKENS = (
 )
 
 _EMISSIVE_NAME_TOKENS = ("rgb_", "led_", "_led", "_rgb", "neon", "glow", "emissive", "lamp", "light_strip")
+_CEILING_NAME_TOKENS = ("ceiling", "plafon", "roof", "atap", "skylight_roof")
+_FRONT_SEMANTIC_TOKENS = ("headlight", "grille", "front_bumper", "bumper_front", "windshield", "cabin", "depan", "front_", "_front", "face", "eyes")
+_REAR_SEMANTIC_TOKENS = ("taillight", "rear_bumper", "bumper_rear", "tailgate", "spare_wheel", "exhaust", "muffler", "belakang", "rear_", "_rear", "back_")
+_LOCKING_CONSTRAINT_TYPES = {
+    "COPY_LOCATION", "COPY_ROTATION", "COPY_SCALE", "COPY_TRANSFORMS",
+    "LIMIT_LOCATION", "FOLLOW_PATH", "CHILD_OF", "CLAMP_TO",
+}
+_HERO_EDIT_MAX_POLYS = 25000
 
 
 def _parse_args():
@@ -77,8 +86,11 @@ def _parse_args():
         "preset": "medium",
         "order": "smart",
         "anim": "mixed",
-        "front_axis": "-Y",
+        "front_axis": "AUTO",
         "auto_ground": True,
+        "auto_center": True,
+        "auto_split": True,
+        "interior": False,
         "language": "id",
     }
     for a in args[2:]:
@@ -98,10 +110,16 @@ def _parse_args():
                 cfg["anim"] = v
         elif a.startswith("--front="):
             v = a.split("=", 1)[1].strip().upper()
-            if v in ("-Y", "+Y", "+X", "-X"):
+            if v in ("AUTO", "-Y", "+Y", "+X", "-X"):
                 cfg["front_axis"] = v
         elif a.startswith("--auto-ground="):
             cfg["auto_ground"] = a.split("=", 1)[1].strip().lower() not in ("0", "false", "no")
+        elif a.startswith("--auto-center="):
+            cfg["auto_center"] = a.split("=", 1)[1].strip().lower() not in ("0", "false", "no")
+        elif a.startswith("--auto-split="):
+            cfg["auto_split"] = a.split("=", 1)[1].strip().lower() not in ("0", "false", "no")
+        elif a.startswith("--interior="):
+            cfg["interior"] = a.split("=", 1)[1].strip().lower() in ("1", "true", "yes")
         elif a.startswith("--lang="):
             v = a.split("=", 1)[1].strip().lower()
             if v in ("id", "en"):
@@ -176,17 +194,19 @@ def _clean_col_title(name):
 def _collection_priority(col_name, min_z):
     """Urutkan koleksi secara logis: Sasis & Roda -> Bodi/Kabin -> Rangka/Struktur -> Atas/Detail -> RGB/Logo."""
     low = col_name.lower()
-    if any(k in low for k in ("chassis", "frame", "sasis", "base", "foundation", "undercarriage")):
+    if any(k in low for k in ("chassis", "frame", "sasis", "base", "foundation", "undercarriage", "floor", "lantai")):
         return (0, min_z, low)
     if any(k in low for k in ("wheel", "tire", "roda", "axle", "suspens", "kaki")):
         return (1, min_z, low)
-    if any(k in low for k in ("cabin", "body", "shell", "hull", "bodi", "wall", "floor")):
+    if any(k in low for k in ("cabin", "body", "shell", "hull", "bodi", "wall", "dinding")):
         return (2, min_z, low)
-    if any(k in low for k in ("steel", "truss", "gantry", "amp", "rack", "deck", "tower", "main")):
+    if any(k in low for k in ("steel", "truss", "gantry", "amp", "rack", "deck", "tower", "main", "furnit")):
         return (3, min_z, low)
-    if any(k in low for k in ("sub", "speaker", "mid", "horn", "array", "roof", "interior", "seat", "window")):
+    if any(k in low for k in ("sub", "speaker", "mid", "horn", "array", "interior", "seat", "window", "door", "pintu")):
         return (4, min_z, low)
-    if any(k in low for k in ("logo", "deco", "badge", "emblem", "trim", "detail", "acces")):
+    if any(k in low for k in ("roof", "atap", "ceiling", "plafon")):
+        return (6, min_z, low)
+    if any(k in low for k in ("logo", "deco", "badge", "emblem", "trim", "detail", "acces", "prop")):
         return (6, min_z, low)
     if any(k in low for k in ("rgb", "led", "neon", "light", "glow", "emiss")):
         return (7, min_z, low)
@@ -206,22 +226,293 @@ def _chunk_list(items, max_groups):
     return groups
 
 
-def _inspect_source_blend(cfg):
+def _count_loose_islands(mesh, limit=120):
+    """Hitung jumlah bagian terpisah (loose islands) secara cepat O(V+E) tanpa mengubah mesh."""
+    nv = len(mesh.vertices)
+    if nv == 0:
+        return 0
+    adj = [[] for _ in range(nv)]
+    for e in mesh.edges:
+        a, b = e.vertices[0], e.vertices[1]
+        adj[a].append(b)
+        adj[b].append(a)
+    visited = bytearray(nv)
+    islands = 0
+    for i in range(nv):
+        if visited[i]:
+            continue
+        islands += 1
+        if islands > limit:
+            return islands
+        stack = [i]
+        visited[i] = 1
+        while stack:
+            cur = stack.pop()
+            for nb in adj[cur]:
+                if not visited[nb]:
+                    visited[nb] = 1
+                    stack.append(nb)
+    return islands
+
+
+def _pack_and_localize_assets():
+    """Case 1: Localize external linked libraries & pack semua tekstur file yang ada agar tidak pink."""
+    try:
+        bpy.ops.object.make_local(type="ALL")
+    except Exception:
+        pass
+    for block_col in (bpy.data.materials, bpy.data.images, bpy.data.meshes, bpy.data.node_groups):
+        for blk in list(block_col):
+            if getattr(blk, "library", None) is not None:
+                try:
+                    blk.make_local()
+                except Exception:
+                    pass
+
+    packed_count = 0
+    missing_textures = []
+    for img in list(bpy.data.images):
+        if img.source not in ("FILE", "SEQUENCE") or not img.filepath:
+            continue
+        if img.packed_file is not None:
+            packed_count += 1
+            continue
+        abs_p = bpy.path.abspath(img.filepath)
+        if os.path.isfile(abs_p):
+            try:
+                img.pack()
+                packed_count += 1
+            except Exception:
+                pass
+        else:
+            missing_textures.append(os.path.basename(abs_p) or img.name)
+    return packed_count, missing_textures
+
+
+def _realize_collection_instances(excluded_col_objs):
+    """Case 6: Realisasikan Collection Instance (Empty instance_type='COLLECTION') menjadi objek nyata."""
+    instancers = [
+        o for o in list(bpy.context.scene.objects)
+        if o.type == "EMPTY"
+        and o.instance_type == "COLLECTION"
+        and o.instance_collection is not None
+        and o.name not in excluded_col_objs
+        and not _is_excluded_object_name(o.name)
+        and not o.hide_viewport
+        and not o.hide_render
+    ]
+    if not instancers:
+        return 0
+    before = set(bpy.context.scene.objects.keys())
+    try:
+        core.exit_edit_mode()
+        bpy.ops.object.select_all(action="DESELECT")
+        for o in instancers:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = instancers[0]
+        bpy.ops.object.duplicates_make_real(use_base_parent=False, use_hierarchy=True)
+        for o in instancers:
+            if o.name in bpy.data.objects:
+                bpy.data.objects.remove(o, do_unlink=True)
+        bpy.context.view_layer.update()
+        after = set(bpy.context.scene.objects.keys())
+        return max(0, len(after - before))
+    except Exception as exc:
+        print(f"[IMPORT_BLEND] Note realize instances: {exc}", flush=True)
+        return 0
+
+
+def _preserve_armatures_and_bake_parents(kept_objs):
+    """Case 2 & 7: Pertahankan Armature/pose, bake parent Empty GLB/FBX, & netralkan Action/Constraint/Lock."""
+    bpy.context.view_layer.update()
+    kept_names = {o.name for o in kept_objs}
+
+    # Kumpulkan Armature yang dipakai oleh objek model
+    armature_objs = {}
+    for o in kept_objs:
+        if o.parent is not None and o.parent.type == "ARMATURE":
+            armature_objs[o.parent.name] = o.parent
+        for m in getattr(o, "modifiers", []):
+            if m.type == "ARMATURE" and m.object is not None and m.object.type == "ARMATURE":
+                armature_objs[m.object.name] = m.object
+
+    # Bekukan pose Armature di frame saat ini & bake jika Armature punya parent Empty
+    for arm in armature_objs.values():
+        saved_pose = {}
+        if arm.pose:
+            for pb in arm.pose.bones:
+                saved_pose[pb.name] = pb.matrix_basis.copy()
+        mw_arm = arm.matrix_world.copy()
+        if arm.animation_data is not None:
+            arm.animation_data_clear()
+        if arm.parent is not None and arm.parent.name not in kept_names and arm.parent.name not in armature_objs:
+            arm.parent = None
+            arm.matrix_world = mw_arm
+        if arm.pose and saved_pose:
+            for pb in arm.pose.bones:
+                if pb.name in saved_pose:
+                    pb.matrix_basis = saved_pose[pb.name]
+
+    # Proses objek model dari induk ke anak agar matrix_world anak tetap konsisten
+    baked_empty_parents = 0
+    cleared_actions = 0
+    cleared_constraints = 0
+    sorted_objs = sorted(kept_objs, key=_ancestor_depth)
+    world_mats = {o.name: o.matrix_world.copy() for o in sorted_objs}
+
+    for o in sorted_objs:
+        o.lock_location = (False, False, False)
+        o.lock_rotation = (False, False, False)
+        o.lock_scale = (False, False, False)
+        if hasattr(o, "lock_rotation_w"):
+            o.lock_rotation_w = False
+
+        is_arm_child = (o.parent is not None and o.parent.name in armature_objs)
+        if o.animation_data is not None:
+            o.animation_data_clear()
+            cleared_actions += 1
+
+        for c in list(getattr(o, "constraints", [])):
+            if c.type in _LOCKING_CONSTRAINT_TYPES:
+                o.constraints.remove(c)
+                cleared_constraints += 1
+
+        if o.parent is not None and not is_arm_child and o.parent.name not in kept_names:
+            # Parent berupa Empty / helper di luar model -> bake matrix_world agar skala & rotasi FBX/GLB utuh!
+            o.parent = None
+            o.matrix_world = world_mats[o.name]
+            baked_empty_parents += 1
+        elif not is_arm_child and (cleared_actions > 0 or cleared_constraints > 0):
+            o.matrix_world = world_mats[o.name]
+
+    bpy.context.view_layer.update()
+    return list(armature_objs.values()), {
+        "baked_empty_parents": baked_empty_parents,
+        "cleared_actions": cleared_actions,
+        "cleared_constraints": cleared_constraints,
+    }
+
+
+def _try_auto_split_single_meshes(kept_objs, armature_names):
+    """Case 3: Jika model cuma 1-3 objek utuh (joined mesh), pecah otomatis per loose part / material."""
+    if len(kept_objs) > 3:
+        return kept_objs, None
+
+    split_mode = None
+    updated = []
+    for o in list(kept_objs):
+        if o.type != "MESH" or o.data is None:
+            updated.append(o)
+            continue
+        has_gn = any(m.type == "NODES" for m in o.modifiers)
+        is_rigged = (o.parent is not None and o.parent.name in armature_names) or any(m.type == "ARMATURE" for m in o.modifiers)
+        if has_gn or is_rigged or len(o.data.polygons) > 150000:
+            updated.append(o)
+            continue
+
+        islands = _count_loose_islands(o.data, limit=97)
+        used_mats = {p.material_index for p in o.data.polygons}
+        sep_type = None
+        if 2 <= islands <= 96:
+            sep_type = "LOOSE"
+        elif islands == 1 and 2 <= len(used_mats) <= 32:
+            sep_type = "MATERIAL"
+
+        if sep_type is None:
+            updated.append(o)
+            continue
+
+        before = set(bpy.context.scene.objects.keys())
+        base_name = o.name
+        try:
+            core.select_only([o])
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.mesh.separate(type=sep_type)
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.context.view_layer.update()
+            after = set(bpy.context.scene.objects.keys())
+            new_objs = [bpy.data.objects[nm] for nm in sorted(after - before) if nm in bpy.data.objects]
+            group = [o] + new_objs
+            for gi, part in enumerate(group, start=1):
+                if gi > 1 and part.name.startswith(base_name + "."):
+                    part.name = f"{base_name}_Part_{gi:02d}"
+            updated.extend(group)
+            split_mode = sep_type.lower()
+        except Exception as exc:
+            core.exit_edit_mode()
+            print(f"[IMPORT_BLEND] Note auto-split ({base_name}): {exc}", flush=True)
+            updated.append(o)
+
+    return updated, split_mode
+
+
+def _detect_front_axis(records, orig_cam_pos, cx, cy, sx, sy):
+    """Case 10: Deteksi arah depan otomatis dari kamera asli .blend atau semantik nama objek."""
+    if orig_cam_pos is not None:
+        vx = float(orig_cam_pos.x - cx)
+        vy = float(orig_cam_pos.y - cy)
+        if math.hypot(vx, vy) > 1e-4:
+            if sy > sx * 1.30 and abs(vy) > abs(vx) * 0.35:
+                return ("-Y" if vy <= 0.0 else "+Y"), "camera"
+            if sx > sy * 1.30 and abs(vx) > abs(vy) * 0.35:
+                return ("+X" if vx >= 0.0 else "-X"), "camera"
+            if abs(vy) >= abs(vx):
+                return ("-Y" if vy <= 0.0 else "+Y"), "camera"
+            return ("+X" if vx >= 0.0 else "-X"), "camera"
+
+    # Priority 2: semantik objek depan vs belakang
+    acc_x, acc_y, hits = 0.0, 0.0, 0
+    for r in records:
+        low = r["name"].lower()
+        dx = r["center"][0] - cx
+        dy = r["center"][1] - cy
+        if any(tok in low for tok in _FRONT_SEMANTIC_TOKENS):
+            acc_x += dx
+            acc_y += dy
+            hits += 1
+        elif any(tok in low for tok in _REAR_SEMANTIC_TOKENS):
+            acc_x -= dx
+            acc_y -= dy
+            hits += 1
+    if hits > 0 and math.hypot(acc_x, acc_y) > 1e-3:
+        if abs(acc_y) >= abs(acc_x):
+            return ("-Y" if acc_y <= 0.0 else "+Y"), "semantic"
+        return ("+X" if acc_x >= 0.0 else "-X"), "semantic"
+
+    return "-Y", "default"
+
+
+def _inspect_and_prepare_source_blend(cfg):
     bpy.ops.wm.open_mainfile(filepath=cfg["source_blend"])
     bpy.context.view_layer.update()
 
-    # Kumpulkan semua objek yang berada di koleksi studio/kamera/collision/helper
+    # Tangkap posisi kamera asli sebelum perubahan apa pun (untuk Case 10 Auto Front-Axis)
+    orig_cam_pos = None
+    cam_src = bpy.context.scene.camera
+    if cam_src is None:
+        cams = [o for o in bpy.context.scene.objects if o.type == "CAMERA"]
+        cam_src = cams[0] if cams else None
+    if cam_src is not None:
+        orig_cam_pos = cam_src.matrix_world.translation.copy()
+
+    # Case 1: Localize library & pack semua tekstur eksternal agar tidak pink magenta!
+    packed_textures, missing_textures = _pack_and_localize_assets()
+
+    # Kumpulkan koleksi yang dikecualikan (studio/kamera/collision/helper)
     excluded_col_objs = set()
     for c in bpy.data.collections:
         if _is_excluded_collection(c.name) or c.hide_render:
             for o in c.all_objects:
                 excluded_col_objs.add(o.name)
 
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    raw_records = []
-    skipped_reasons = []
+    # Case 6: Realisasikan Collection Instances yang tampak
+    realized_instances = _realize_collection_instances(excluded_col_objs)
 
-    for obj in bpy.context.scene.objects:
+    # Kumpulkan objek kandidat 3D tampak
+    kept_objs = []
+    skipped_reasons = []
+    for obj in list(bpy.context.scene.objects):
         if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT"):
             continue
         if obj.name in excluded_col_objs:
@@ -230,12 +521,34 @@ def _inspect_source_blend(cfg):
         if _is_excluded_object_name(obj.name):
             skipped_reasons.append(f"name:{obj.name}")
             continue
-        if obj.hide_viewport or obj.hide_render:
+        if obj.hide_viewport or obj.hide_render or obj.hide_get():
             skipped_reasons.append(f"hidden:{obj.name}")
             continue
         if getattr(obj, "display_type", "TEXTURED") in ("WIRE", "BOUNDS"):
             skipped_reasons.append(f"wire:{obj.name}")
             continue
+        kept_objs.append(obj)
+
+    if not kept_objs:
+        raise SystemExit("[IMPORT_BLEND] FAILED — tidak ditemukan objek 3D tampak (MESH/CURVE) di file .blend ini.")
+
+    # Case 2 & 7: Preservasi Armature, bake parent Empty (GLB/FBX), & netralkan action/constraint/lock
+    support_armatures, prep_stats = _preserve_armatures_and_bake_parents(kept_objs)
+    arm_names = {a.name for a in support_armatures}
+
+    # Case 3: Auto-split jika model hanya 1-3 objek utuh (joined mesh)
+    split_mode = None
+    if cfg["auto_split"]:
+        kept_objs, split_mode = _try_auto_split_single_meshes(kept_objs, arm_names)
+
+    # Ukur bounding box, poligon terevaluasi (mendukung Geometry Nodes!), & metadata setiap objek
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    raw_records = []
+    for obj in kept_objs:
+        if obj.name not in bpy.data.objects:
+            continue
+        has_gn = any(m.type == "NODES" for m in getattr(obj, "modifiers", []))
+        is_rigged = (obj.parent is not None and obj.parent.name in arm_names) or any(m.type == "ARMATURE" for m in getattr(obj, "modifiers", []))
 
         if obj.type == "MESH":
             ev = obj.evaluated_get(depsgraph)
@@ -258,7 +571,9 @@ def _inspect_source_blend(cfg):
                 col_name = c.name
                 break
 
-        mats = [m for m in getattr(obj.data, "materials", []) if m is not None]
+        mats = [s.material for s in getattr(obj, "material_slots", []) if s.material is not None]
+        if not mats and getattr(obj, "data", None) is not None:
+            mats = [m for m in getattr(obj.data, "materials", []) if m is not None]
         mat_names = [m.name for m in mats]
         low_nm = obj.name.lower()
         is_emissive = any(_material_is_emissive(m) for m in mats) or any(tok in low_nm for tok in _EMISSIVE_NAME_TOKENS)
@@ -279,28 +594,35 @@ def _inspect_source_blend(cfg):
             "polys": int(np_),
             "materials": mat_names,
             "is_emissive": bool(is_emissive),
+            "has_geo_nodes": bool(has_gn),
+            "is_rigged": bool(is_rigged),
         })
 
     if not raw_records:
-        raise SystemExit("[IMPORT_BLEND] FAILED — tidak ditemukan objek 3D tampak (MESH/CURVE) di file .blend ini.")
+        raise SystemExit("[IMPORT_BLEND] FAILED — semua mesh yang ditemukan kosong (0 poligon).")
 
-    # Filter outlier lantai datar raksasa (misal plane 40m-100m yang lupa dinamai Ground/Studio)
+    # Case 4: Filter outlier lantai datar raksasa yang scale-invariant (aman untuk model mm hingga gedung!)
     records = raw_records
     if len(raw_records) >= 4:
-        med_xy = statistics.median(r["xy_span"] for r in raw_records)
+        all_min_z_raw = min(r["min_z"] for r in raw_records)
+        all_max_z_raw = max(r["max_z"] for r in raw_records)
+        all_z_span = max(1e-4, all_max_z_raw - all_min_z_raw)
+        xy_spans = sorted(r["xy_span"] for r in raw_records)
+        med_xy = statistics.median(xy_spans)
+        p85_xy = xy_spans[max(0, int(len(xy_spans) * 0.85) - 1)]
         filtered = []
         for r in raw_records:
-            is_flat_giant = (r["size"][2] < 0.06 and r["xy_span"] > max(18.0, med_xy * 6.0))
-            if is_flat_giant:
+            is_paper_flat = (r["size"][2] <= max(0.06, r["xy_span"] * 0.005) and r["size"][2] <= all_z_span * 0.035)
+            is_at_bottom = (r["min_z"] <= all_min_z_raw + max(0.05, all_z_span * 0.04))
+            is_giant_span = (r["xy_span"] > max(med_xy * 5.0, p85_xy * 2.3))
+            if is_paper_flat and is_at_bottom and is_giant_span:
                 skipped_reasons.append(f"flat_giant:{r['name']}")
             else:
                 filtered.append(r)
         if filtered:
             records = filtered
 
-    print(f"[IMPORT_BLEND] Kept {len(records)} model objects (filtered out {len(skipped_reasons)} studio/collision/hidden helpers)", flush=True)
-
-    # Hitung bounding box total model nyata & offset auto-grounding
+    # Bounding box total sebelum shift
     all_min_x = min(r["center"][0] - r["size"][0] * 0.5 for r in records)
     all_max_x = max(r["center"][0] + r["size"][0] * 0.5 for r in records)
     all_min_y = min(r["center"][1] - r["size"][1] * 0.5 for r in records)
@@ -308,22 +630,115 @@ def _inspect_source_blend(cfg):
     all_min_z = min(r["min_z"] for r in records)
     all_max_z = max(r["max_z"] for r in records)
 
-    ground_dz = -all_min_z if cfg["auto_ground"] else 0.0
-    for r in records:
-        r["min_z"] = round(r["min_z"] + ground_dz, 5)
-        r["max_z"] = round(r["max_z"] + ground_dz, 5)
-        r["center"] = [round(r["center"][0], 5), round(r["center"][1], 5), round(r["center"][2] + ground_dz, 5)]
-        r["size"] = [round(x, 5) for x in r["size"]]
-
-    cx = (all_min_x + all_max_x) * 0.5
-    cy = (all_min_y + all_max_y) * 0.5
-    cz = ((all_min_z + all_max_z) * 0.5) + ground_dz
+    orig_cx = (all_min_x + all_max_x) * 0.5
+    orig_cy = (all_min_y + all_max_y) * 0.5
     sx = all_max_x - all_min_x
     sy = all_max_y - all_min_y
     sz = all_max_z - all_min_z
-    radius = max(0.25, math.sqrt(sx * sx + sy * sy + sz * sz) * 0.5)
+    radius = max(0.01, math.sqrt(sx * sx + sy * sy + sz * sz) * 0.5)
 
-    # Tentukan strategi bab & urutan langkah
+    # Case 10: Deteksi arah depan otomatis jika --front=auto
+    if cfg["front_axis"] == "AUTO":
+        front_axis, front_source = _detect_front_axis(records, orig_cam_pos, orig_cx, orig_cy, sx, sy)
+    else:
+        front_axis, front_source = cfg["front_axis"], "manual"
+
+    # Case 9: Mode Interior — tangkap lampu di dalam ruangan & deteksi objek plafon/atap cutaway
+    interior_mode = bool(cfg["interior"])
+    interior_lights = []
+    cutaway_names = []
+    if interior_mode:
+        pad = max(0.25, radius * 0.15)
+        for o in bpy.context.scene.objects:
+            if o.type == "LIGHT" and o.name not in excluded_col_objs and not o.hide_viewport and not o.hide_render:
+                lp = o.matrix_world.translation
+                if (all_min_x - pad <= lp.x <= all_max_x + pad
+                        and all_min_y - pad <= lp.y <= all_max_y + pad
+                        and all_min_z - pad <= lp.z <= all_max_z + pad):
+                    interior_lights.append(o)
+        for r in records:
+            low = r["name"].lower()
+            is_top_slab = (
+                r["min_z"] >= all_max_z - max(0.25, sz * 0.16)
+                and r["xy_span"] >= max(sx, sy) * 0.50
+                and r["size"][2] <= max(0.35, sz * 0.22)
+            )
+            if is_top_slab or any(tok in low for tok in _CEILING_NAME_TOKENS):
+                cutaway_names.append(r["name"])
+
+    cutaway_set = set(cutaway_names)
+
+    # Case 4: Auto-Center XY + Auto-Ground Z (di-bake langsung ke source_model.blend yang bersih!)
+    shift_x = -orig_cx if cfg["auto_center"] else 0.0
+    shift_y = -orig_cy if cfg["auto_center"] else 0.0
+    shift_z = -all_min_z if cfg["auto_ground"] else 0.0
+
+    rec_names = {r["name"] for r in records}
+    keep_all_names = rec_names | arm_names | {l.name for l in interior_lights}
+
+    if abs(shift_x) > 1e-6 or abs(shift_y) > 1e-6 or abs(shift_z) > 1e-6:
+        shift_vec = Vector((shift_x, shift_y, shift_z))
+        for nm in keep_all_names:
+            o = bpy.data.objects.get(nm)
+            if o is None:
+                continue
+            if o.parent is None or o.parent.name not in keep_all_names:
+                o.location += shift_vec
+        bpy.context.view_layer.update()
+
+    for r in records:
+        r["min_z"] = round(r["min_z"] + shift_z, 5)
+        r["max_z"] = round(r["max_z"] + shift_z, 5)
+        r["center"] = [
+            round(r["center"][0] + shift_x, 5),
+            round(r["center"][1] + shift_y, 5),
+            round(r["center"][2] + shift_z, 5),
+        ]
+        r["size"] = [round(x, 5) for x in r["size"]]
+
+    cx = orig_cx + shift_x
+    cy = orig_cy + shift_y
+    cz = ((all_min_z + all_max_z) * 0.5) + shift_z
+
+    # Pastikan tiap objek model punya minimal 1 material default (tetap hormati slot OBJECT maupun DATA)
+    default_mat = matlib.make_plastic("Mat_Import_Default", color=(0.74, 0.76, 0.80, 1.0), roughness=0.42)
+    for r in records:
+        o = bpy.data.objects.get(r["name"])
+        if o is None:
+            continue
+        if not any(s.material is not None for s in getattr(o, "material_slots", [])):
+            if getattr(o, "data", None) is not None and hasattr(o.data, "materials"):
+                if len(o.data.materials) == 0:
+                    o.data.materials.append(default_mat)
+                else:
+                    o.material_slots[0].material = default_mat
+
+    # Hapus objek pengganggu (studio lama/collision/hidden) dari salinan source_model.blend agar ringan & bersih!
+    for o in list(bpy.context.scene.objects):
+        if o.name not in keep_all_names:
+            try:
+                bpy.data.objects.remove(o, do_unlink=True)
+            except Exception:
+                pass
+    bpy.context.view_layer.update()
+
+    # Simpan source_model.blend yang sudah bersih, ter-pack teksturnya, ter-ground & terpusat (atomic!)
+    out_dir = cfg["out_dir"]
+    os.makedirs(out_dir, exist_ok=True)
+    dst_blend = os.path.join(out_dir, "source_model.blend")
+    tmp_blend = os.path.join(out_dir, ".source_model.tmp.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=tmp_blend)
+    os.replace(tmp_blend, dst_blend)
+
+    print(
+        f"[IMPORT_BLEND] Kept {len(records)} objects (filtered={len(skipped_reasons)}, "
+        f"packed_tex={packed_textures}, missing_tex={len(missing_textures)}, "
+        f"instances={realized_instances}, armatures={len(support_armatures)}, "
+        f"split={split_mode or 'none'}, front={front_axis}[{front_source}], interior={interior_mode})",
+        flush=True,
+    )
+
+    # Susun Bab & Langkah sesuai preset dan mode urutan
     unique_cols = []
     for r in records:
         if r["collection"] not in unique_cols:
@@ -331,11 +746,10 @@ def _inspect_source_blend(cfg):
 
     order = cfg["order"]
     use_collection_chapters = (order == "collection") or (order == "smart" and len(unique_cols) >= 2)
-
     preset = cfg["preset"]
     include_wire = preset in ("high", "ultra")
     emissive_count = sum(1 for r in records if r["is_emissive"])
-    # Tahap material bertahap (1 untuk low, 2-3 untuk medium/high/ultra bila ada banyak objek/emisi)
+
     mat_stages = 1
     if preset in ("high", "ultra") and len(records) >= 12:
         mat_stages = 3 if emissive_count >= 3 else 2
@@ -359,7 +773,6 @@ def _inspect_source_blend(cfg):
         else:
             ordered_cols = sorted(by_col.keys(), key=lambda cn: cn.lower())
 
-        # Gabungkan koleksi jika jumlah koleksi > max_build_steps agar setiap bab >= 1 langkah
         if len(ordered_cols) > max_build_steps:
             max_build_steps = len(ordered_cols)
 
@@ -367,7 +780,7 @@ def _inspect_source_blend(cfg):
         rem_objs = len(records)
         for ci, cname in enumerate(ordered_cols):
             items = by_col[cname]
-            items.sort(key=lambda r: (r["depth"], 1 if r["is_emissive"] else 0, round(r["min_z"], 2), r["name"]))
+            items.sort(key=lambda r: (r["depth"], 1 if r["name"] in cutaway_set else 0, 1 if r["is_emissive"] else 0, round(r["min_z"], 2), r["name"]))
             cols_left = len(ordered_cols) - ci - 1
             if cols_left == 0:
                 alloc = max(1, rem_steps)
@@ -383,9 +796,9 @@ def _inspect_source_blend(cfg):
             })
     else:
         if order == "size_desc":
-            records.sort(key=lambda r: (r["depth"], 1 if r["is_emissive"] else 0, -r["diag"], r["min_z"], r["name"]))
-        else:  # bottom_up atau smart 1-koleksi: pisahkan part fisik dulu lalu emissive/RGB di akhir!
-            records.sort(key=lambda r: (r["depth"], 1 if r["is_emissive"] else 0, round(r["min_z"], 2), r["center"][2], r["name"]))
+            records.sort(key=lambda r: (r["depth"], 1 if r["name"] in cutaway_set else 0, 1 if r["is_emissive"] else 0, -r["diag"], r["min_z"], r["name"]))
+        else:
+            records.sort(key=lambda r: (r["depth"], 1 if r["name"] in cutaway_set else 0, 1 if r["is_emissive"] else 0, round(r["min_z"], 2), r["center"][2], r["name"]))
 
         chunks = _chunk_list(records, max_build_steps)
         n_ch = len(chunks)
@@ -406,13 +819,27 @@ def _inspect_source_blend(cfg):
                 if sl:
                     chapters.append({"title": lbl, "groups": [[it["name"] for it in ch] for ch in sl]})
 
-    # Pilih hero_mesh struktural non-emissive (jangan pernah pilih plane datar atau strip tipis!)
-    mesh_recs = [r for r in records if r["type"] == "MESH" and not r["is_emissive"] and r["size"][2] > 0.05]
-    if not mesh_recs:
-        mesh_recs = [r for r in records if r["type"] == "MESH"]
-    hero_mesh = max(mesh_recs, key=lambda r: (r["volume"], r["polys"]))["name"] if mesh_recs else None
+    # Case 8: Pilih hero_mesh struktural aman (non-emissive, non-GN, bukan bidang tipis, & <= 25.000 poligon anti-freeze!)
+    min_h_hero = max(0.005, sz * 0.02)
+    safe_mesh_recs = [
+        r for r in records
+        if r["type"] == "MESH"
+        and not r["is_emissive"]
+        and not r["has_geo_nodes"]
+        and r["name"] not in cutaway_set
+        and r["size"][2] > min_h_hero
+        and r["polys"] <= _HERO_EDIT_MAX_POLYS
+    ]
+    non_rig_safe = [r for r in safe_mesh_recs if not r["is_rigged"]]
+    pool_hero = non_rig_safe or safe_mesh_recs
+    if not pool_hero:
+        pool_hero = [r for r in records if r["type"] == "MESH" and not r["has_geo_nodes"] and r["polys"] <= _HERO_EDIT_MAX_POLYS]
+    hero_mesh = max(pool_hero, key=lambda r: (r["volume"], r["polys"]))["name"] if pool_hero else None
 
-    # Kelompokkan objek untuk material reveal bertahap (non-emissive besar -> non-emissive detail -> emissive RGB/LED)
+    # Case 3: Jika tetap 1-3 objek utuh (sculpt / single-skin character), pakai face-by-face Mesh Build!
+    single_mesh_build = (len(records) <= 3 and any(r["type"] == "MESH" and not r["has_geo_nodes"] for r in records))
+
+    # Material reveal bertahap
     emissive_names = [r["name"] for r in records if r["is_emissive"]]
     solid_names = [r["name"] for r in records if not r["is_emissive"]]
     material_groups = []
@@ -420,7 +847,7 @@ def _inspect_source_blend(cfg):
         mid = max(1, len(solid_names) // 2)
         material_groups = [
             {"label_id": "Material Preview: cat bodi utama, sasis & struktur", "label_en": "Material Preview: main body, chassis & structure", "names": solid_names[:mid]},
-            {"label_id": "Terapkan material detail, speaker, kaca & trim", "label_en": "Apply detail, hardware, glass & trim materials", "names": solid_names[mid:]},
+            {"label_id": "Terapkan material detail, komponen, kaca & trim", "label_en": "Apply detail, hardware, glass & trim materials", "names": solid_names[mid:]},
             {"label_id": "Nyalakan material emisi lampu LED & aksen RGB", "label_en": "Activate glowing LED & RGB emissive accents", "names": emissive_names},
         ]
     elif mat_stages == 2 and solid_names and emissive_names:
@@ -439,37 +866,32 @@ def _inspect_source_blend(cfg):
             {"label_id": "Material Preview: terapkan seluruh material PBR asli", "label_en": "Material Preview: apply all original PBR materials", "names": [r["name"] for r in records]},
         ]
 
-    # Render contact_sheet.png 4 sudut bersih — HANYA objek model nyata (sembunyikan ground/collision sumber!)
-    out_dir = cfg["out_dir"]
+    # Render contact_sheet.png 4 sudut bersih
     os.makedirs(os.path.join(out_dir, "renders"), exist_ok=True)
-    rec_names = {r["name"] for r in records}
-    for obj in bpy.context.scene.objects:
-        if obj.name not in rec_names and obj.type not in ("CAMERA",):
-            obj.hide_viewport = True
-            obj.hide_render = True
-
-    if abs(ground_dz) > 1e-6:
-        for obj in bpy.context.scene.objects:
-            if obj.name in rec_names and (obj.parent is None or obj.parent.name not in rec_names):
-                obj.location.z += ground_dz
-        bpy.context.view_layer.update()
-
-    default_mat = matlib.make_plastic("Mat_Import_Default", color=(0.74, 0.76, 0.80, 1.0), roughness=0.42)
-    valid_objs = [bpy.data.objects[r["name"]] for r in records if r["name"] in bpy.data.objects]
-    for o in valid_objs:
-        if hasattr(o.data, "materials") and len(o.data.materials) == 0:
-            o.data.materials.append(default_mat)
+    for arm in support_armatures:
+        arm.hide_viewport = True
+        arm.hide_render = True
+    if interior_mode:
+        for nm in cutaway_names:
+            o = bpy.data.objects.get(nm)
+            if o is not None:
+                o.hide_viewport = True
+                o.hide_render = True
 
     preview_col = core.ensure_collection("__ImportPreview__")
-    for o in valid_objs:
-        if o.name not in preview_col.objects:
+    for r in records:
+        o = bpy.data.objects.get(r["name"])
+        if o is not None and o.name not in preview_col.objects:
             preview_col.objects.link(o)
 
     studio_tmp = core.ensure_collection("__ImportStudio__")
     has_rich_emissive = emissive_count >= 5
     floor_col = (0.14, 0.155, 0.185, 1.0) if has_rich_emissive else (0.28, 0.30, 0.34, 1.0)
     floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio", color=floor_col, roughness=0.52 if has_rich_emissive else 0.64, overwrite=True)
-    core.setup_auto_studio(preview_col, studio_tmp, mat_floor=floor_mat, front_axis=cfg["front_axis"])
+    floor_obj, _, _ = core.setup_auto_studio(preview_col, studio_tmp, mat_floor=floor_mat, front_axis=front_axis)
+    if interior_mode and floor_obj is not None:
+        floor_obj.location.z = -0.025  # hindari z-fighting dengan lantai ruangan interior
+
     if has_rich_emissive and bpy.context.scene.world:
         nt = core.ensure_nodes(bpy.context.scene.world)
         bg = nt.nodes.get("Background")
@@ -478,33 +900,50 @@ def _inspect_source_blend(cfg):
             bg.inputs["Strength"].default_value = 0.60
 
     sheet_path = os.path.join(out_dir, "renders", "contact_sheet.png")
-    core.render_4angle_contact_sheet(preview_col, sheet_path, front_axis=cfg["front_axis"], margin=1.24)
+    core.render_4angle_contact_sheet(
+        preview_col,
+        sheet_path,
+        front_axis=front_axis,
+        margin=1.16 if interior_mode else 1.24,
+    )
 
     build_steps = sum(len(ch["groups"]) for ch in chapters)
     total_steps = 2 + build_steps + (1 if hero_mesh else 0) + (1 if include_wire else 0) + len(material_groups) + 2
 
     plan = {
+        "schema_version": 2,
         "title": cfg["title"],
         "preset": preset,
         "order": order,
         "anim": cfg["anim"],
-        "front_axis": cfg["front_axis"],
+        "front_axis": front_axis,
+        "front_axis_source": front_source,
         "language": cfg["language"],
         "auto_ground": cfg["auto_ground"],
-        "ground_dz": round(float(ground_dz), 5),
+        "auto_center": cfg["auto_center"],
+        "interior_mode": interior_mode,
+        "single_mesh_build": single_mesh_build,
+        "auto_split_mode": split_mode,
         "has_rich_emissive": has_rich_emissive,
         "bounds": {
-            "center": [round(cx, 4), round(cy, 4), round(cz, 4)],
-            "size": [round(sx, 4), round(sy, 4), round(sz, 4)],
-            "radius": round(radius, 4),
+            "center": [round(cx, 5), round(cy, 5), round(cz, 5)],
+            "size": [round(sx, 5), round(sy, 5), round(sz, 5)],
+            "radius": round(radius, 5),
         },
         "object_names": [r["name"] for r in records],
+        "support_armatures": [a.name for a in support_armatures],
+        "interior_lights": [l.name for l in interior_lights],
+        "cutaway_objects": cutaway_names,
         "hero_mesh": hero_mesh,
         "include_wireframe": include_wire,
         "material_groups": material_groups,
         "chapters": chapters,
         "object_count": len(records),
         "filtered_helpers_count": len(skipped_reasons),
+        "packed_textures_count": packed_textures,
+        "missing_textures": missing_textures,
+        "realized_instances_count": realized_instances,
+        "prep_stats": prep_stats,
         "total_steps": total_steps,
     }
     return plan
@@ -515,8 +954,8 @@ def _generate_demo_script(plan):
     title_lit = json.dumps(plan.get("title", "Demo Model .blend"), ensure_ascii=False)
     header = (
         f'"""\n'
-        f'model_demo.py — Demo modeling 3D terpandu otomatis dari file .blend pengguna (agy-blender-demo v0.9.1).\n'
-        f'100% portabel: memuat seluruh geometri, UV, modifier & material asli dari source_model.blend.\n'
+        f'model_demo.py — Demo modeling 3D terpandu otomatis dari file .blend pengguna (agy-blender-demo v0.10.0).\n'
+        f'100% portabel: memuat geometri, tekstur packed, Armature/pose, UV, modifier & material asli (DATA/OBJECT).\n'
         f'"""\n'
         f'demo_title = {title_lit}\n'
         f'total_steps = {total_steps}\n'
@@ -553,33 +992,49 @@ class ImportedBlendDemoDirector(core.DemoDirector):
         self.col = core.ensure_collection("Model_Utama")
         self.studio_col = core.ensure_collection("Studio")
         self.objs = {}
-        self.saved_mats = {}
+        self.armatures = []
+        self.interior_lights = []
+        self.saved_slots = {}
         self.clay_mat = None
         self.default_mat = None
         self.floor_mat = None
 
     def _load_source_objects(self):
         src_blend = os.path.join(SCRIPT_DIR, "source_model.blend")
-        wanted = set(PLAN["object_names"])
-        with bpy.data.libraries.load(src_blend, link=False) as (data_from, data_to):
-            data_to.objects = [nm for nm in data_from.objects if nm in wanted]
+        wanted_models = set(PLAN["object_names"])
+        wanted_arms = set(PLAN.get("support_armatures", []))
+        wanted_lights = set(PLAN.get("interior_lights", []))
+        wanted_all = wanted_models | wanted_arms | wanted_lights
 
-        loaded = []
+        with bpy.data.libraries.load(src_blend, link=False) as (data_from, data_to):
+            data_to.objects = [nm for nm in data_from.objects if nm in wanted_all]
+
+        loaded_models = []
         for obj in data_to.objects:
             if obj is None:
                 continue
-            core.link_to_col(obj, self.col)
-            obj.hide_viewport = True
-            obj.hide_render = True
-            self.objs[obj.name] = obj
-            loaded.append(obj)
+            if obj.name in wanted_models:
+                core.link_to_col(obj, self.col)
+                obj.hide_viewport = True
+                obj.hide_render = True
+                self.objs[obj.name] = obj
+                loaded_models.append(obj)
+            elif obj.name in wanted_arms:
+                core.link_to_col(obj, self.col)
+                obj.hide_viewport = True
+                obj.hide_render = True
+                self.armatures.append(obj)
+            elif obj.name in wanted_lights:
+                core.link_to_col(obj, self.studio_col)
+                obj.hide_viewport = True
+                obj.hide_render = True
+                self.interior_lights.append(obj)
 
-        dz = float(PLAN.get("ground_dz", 0.0))
-        if abs(dz) > 1e-6:
-            loaded_names = set(self.objs.keys())
-            for obj in loaded:
-                if obj.parent is None or obj.parent.name not in loaded_names:
-                    obj.location.z += dz
+        # Tandai objek cutaway (plafon/atap interior) agar validator & showcase mengenali statusnya
+        for nm in PLAN.get("cutaway_objects", []):
+            o = self.objs.get(nm)
+            if o is not None:
+                o["_demo_cutaway"] = True
 
         self.clay_mat = matlib.make_plastic("__Demo_Clay__", color=(0.70, 0.72, 0.76, 1.0), roughness=0.55)
         self.default_mat = matlib.make_plastic("Mat_Import_Default", color=(0.74, 0.76, 0.80, 1.0), roughness=0.42)
@@ -590,77 +1045,72 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             roughness=0.52 if has_em else 0.64,
         )
 
-        # Simpan material asli per objek/data lalu ganti sementara dengan clay untuk fase konstruksi
-        seen_data = set()
-        for obj in loaded:
-            data = getattr(obj, "data", None)
-            if data is None or not hasattr(data, "materials"):
+        # Simpan slot material per objek (mendukung multi-material & OBJECT/DATA link tanpa merusak material_index!)
+        for obj in loaded_models:
+            if not hasattr(obj, "material_slots"):
                 continue
-            ptr = data.as_pointer()
-            if ptr in seen_data:
-                continue
-            seen_data.add(ptr)
-            orig = [m for m in data.materials]
-            if not any(m is not None for m in orig):
-                orig = [self.default_mat]
-            self.saved_mats[ptr] = (data, orig)
-            data.materials.clear()
-            data.materials.append(self.clay_mat)
+            if len(obj.material_slots) == 0 and getattr(obj, "data", None) is not None and hasattr(obj.data, "materials"):
+                obj.data.materials.append(self.default_mat)
+            snap = []
+            for idx_s, slot in enumerate(obj.material_slots):
+                orig_link = slot.link
+                orig_mat = slot.material if slot.material is not None else self.default_mat
+                snap.append((idx_s, orig_link, orig_mat))
+                slot.link = "OBJECT"
+                slot.material = self.clay_mat
+            self.saved_slots[obj.name] = snap
+
+        # Turunkan sementara Subsurf viewport untuk kelancaran GPU saat animasi perakitan
+        core.set_subsurf_preview_mode(self.col, preview=True, preview_levels=1)
 
     def _restore_materials_for(self, names):
-        done_ptrs = set()
         for nm in names:
             obj = self.objs.get(nm)
-            if obj is None:
+            snap = self.saved_slots.get(nm)
+            if obj is None or not snap:
                 continue
-            data = getattr(obj, "data", None)
-            if data is None:
-                continue
-            ptr = data.as_pointer()
-            if ptr in done_ptrs or ptr not in self.saved_mats:
-                continue
-            done_ptrs.add(ptr)
-            d_ref, orig = self.saved_mats[ptr]
-            d_ref.materials.clear()
-            for m in orig:
-                d_ref.materials.append(m if m is not None else self.default_mat)
+            for idx_s, orig_link, orig_mat in snap:
+                if idx_s < len(obj.material_slots):
+                    slot = obj.material_slots[idx_s]
+                    slot.link = orig_link
+                    slot.material = orig_mat
 
     def _restore_all_remaining_materials(self):
-        for data, orig in self.saved_mats.values():
-            if len(data.materials) == 1 and data.materials[0] == self.clay_mat:
-                data.materials.clear()
-                for m in orig:
-                    data.materials.append(m if m is not None else self.default_mat)
+        self._restore_materials_for(list(self.saved_slots.keys()))
 
     def build_timeline(self):
         core.set_viewport_shading("SOLID")
         b = PLAN["bounds"]
         center = tuple(b["center"])
-        radius = max(0.35, float(b["radius"]))
-        hero_dist = core.recommended_orbit_distance(radius, margin=1.22)
+        radius = max(0.015, float(b["radius"]))
+        core.configure_viewport_clip(radius)
+
+        interior_mode = bool(PLAN.get("interior_mode"))
+        hero_pitch = 56.0 if interior_mode else 68.0
+        hero_dist = core.recommended_orbit_distance(radius, margin=1.15 if interior_mode else 1.22)
         front_yaw = core.front_yaw_deg(self.front_axis, 36.0)
         is_en = (self.lang == "en")
 
-        self.add_countdown(seconds=3, target=center, yaw=front_yaw, pitch=68.0, dist=hero_dist)
+        self.add_countdown(seconds=3, target=center, yaw=front_yaw, pitch=hero_pitch, dist=hero_dist)
 
         total_chapters = len(PLAN["chapters"]) + 1
         self.add_chapter(1, total_chapters, PLAN["chapters"][0]["title"] if PLAN["chapters"] else ("Build" if is_en else "Konstruksi"))
-        self.add_intro_clear_scene(step1=1, step2=2, next_orbit=(center, front_yaw, 68.0, hero_dist))
+        self.add_intro_clear_scene(step1=1, step2=2, next_orbit=(center, front_yaw, hero_pitch, hero_dist))
 
         self.add_phase(0.05, self._load_source_objects, scale_by_speed=False)
 
         step = 3
         anim_mode = PLAN.get("anim", "mixed")
-        slide_h = max(0.12, min(1.4, radius * 0.28))
+        slide_h = max(0.01, min(1.4, radius * 0.28))
         use_click_each = PLAN.get("preset") in ("high", "ultra")
+        use_mesh_build = bool(PLAN.get("single_mesh_build"))
         n_chaps = max(1, len(PLAN["chapters"]))
 
         for ch_idx, ch in enumerate(PLAN["chapters"], start=1):
             if ch_idx > 1:
                 self.add_chapter(ch_idx, total_chapters, ch["title"])
-                # Geser sudut kamera halus tiap ganti bab agar semua sisi model terlihat jelas!
                 ch_yaw = front_yaw + ((ch_idx - 1) / n_chaps) * 145.0
-                ch_pitch = 70.0 if ch_idx <= 2 else 66.0
+                ch_pitch = (54.0 if interior_mode else 70.0) if ch_idx <= 2 else (58.0 if interior_mode else 66.0)
                 self.add_camera_glide(target=center, yaw=ch_yaw, pitch=ch_pitch, dist=hero_dist * 0.96, dur=0.95)
 
             for g_idx, names in enumerate(ch["groups"]):
@@ -678,39 +1128,47 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                         else f"Rakit {len(names)} komponen ({lead}, dll.)"
                     )
 
-                pick = anim_mode
-                if pick == "mixed":
-                    pick = "slide" if ((step + g_idx) % 2 == 0) else "scale"
-
-                if pick == "slide":
-                    self.add_slide_assembly_phase(
+                if use_mesh_build:
+                    self.add_mesh_build_phase(
                         _get_group,
                         step,
                         desc,
-                        shortcut="G+Z → Snap",
-                        slide_offset=(0.0, 0.0, slide_h),
-                        keys=("G", "Z"),
-                        stagger=0.14 if len(names) > 1 else 0.0,
-                        click_each=use_click_each and len(names) > 1,
-                        dur=1.55,
+                        shortcut="Mesh Build → Face-by-Face",
+                        dur=2.5,
                     )
                 else:
-                    self.add_scale_reveal_phase(
-                        _get_group,
-                        step,
-                        desc,
-                        shortcut="Shift+A → Scale",
-                        keys=("Shift", "A"),
-                        scale_from_center=True,
-                        stagger=0.14 if len(names) > 1 else 0.0,
-                        click_each=use_click_each and len(names) > 1,
-                        dur=1.55,
-                    )
+                    pick = anim_mode
+                    if pick == "mixed":
+                        pick = "slide" if ((step + g_idx) % 2 == 0) else "scale"
+                    if pick == "slide":
+                        self.add_slide_assembly_phase(
+                            _get_group,
+                            step,
+                            desc,
+                            shortcut="G+Z → Snap",
+                            slide_offset=(0.0, 0.0, slide_h),
+                            keys=("G", "Z"),
+                            stagger=0.14 if len(names) > 1 else 0.0,
+                            click_each=use_click_each and len(names) > 1,
+                            dur=1.55,
+                        )
+                    else:
+                        self.add_scale_reveal_phase(
+                            _get_group,
+                            step,
+                            desc,
+                            shortcut="Shift+A → Scale",
+                            keys=("Shift", "A"),
+                            scale_from_center=True,
+                            stagger=0.14 if len(names) > 1 else 0.0,
+                            click_each=use_click_each and len(names) > 1,
+                            dur=1.55,
+                        )
                 step += 1
 
-        # Kembali ke sudut Hero 3/4 untuk Bab Akhir: Inspeksi, Material Asli & Studio Showcase
+        # Bab Akhir: Inspeksi, Material Asli Bertahap & Studio Showcase
         self.add_chapter(total_chapters, total_chapters, "Materials & Studio" if is_en else "Material & Studio")
-        self.add_camera_glide(target=center, yaw=front_yaw, pitch=68.0, dist=hero_dist, dur=1.0)
+        self.add_camera_glide(target=center, yaw=front_yaw, pitch=hero_pitch, dist=hero_dist, dur=1.0)
 
         hero_name = PLAN.get("hero_mesh")
         if hero_name:
@@ -737,7 +1195,7 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             )
             step += 1
 
-        # Pemulihan Material Asli Bertahap (Bodi -> Detail -> Emisi RGB/LED)
+        # Pemulihan Material Asli Bertahap
         mat_groups = PLAN.get("material_groups") or [
             {"label_id": "Material Preview: terapkan seluruh material PBR asli", "label_en": "Material Preview: apply all original PBR materials", "names": PLAN["object_names"]}
         ]
@@ -783,25 +1241,40 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             self.add_phase(2.1 if is_first else 1.85, _m_start, _m_tick)
             step += 1
 
-        # Auto-Studio + Rendered (dengarkan suasana agak gelap bila model penuh lampu RGB/emisi!)
+        # Pulihkan Subsurf penuh sebelum Rendered Studio
+        self.add_phase(0.05, lambda: core.set_subsurf_preview_mode(self.col, preview=False), scale_by_speed=False)
+
         self.add_rendered_studio_phase(
             step,
-            "Auto-Studio: 3-point lighting & Rendered mode" if is_en else "Pasang Auto-Studio 3 lampu & aktifkan mode Rendered",
+            "Auto-Studio: lighting & Rendered mode" if is_en else "Pasang Auto-Studio & aktifkan mode Rendered",
             self.col,
             self.studio_col,
             lambda: self.floor_mat,
             dur=2.3,
         )
-        if PLAN.get("has_rich_emissive"):
-            def _tune_rgb_world():
-                w = bpy.context.scene.world
-                if w:
-                    nt = core.ensure_nodes(w)
-                    bg = nt.nodes.get("Background")
-                    if bg:
-                        bg.inputs["Color"].default_value = (0.09, 0.10, 0.13, 1.0)
-                        bg.inputs["Strength"].default_value = 0.60
-            self.add_phase(0.05, _tune_rgb_world, scale_by_speed=False)
+
+        def _post_studio_tune():
+            if PLAN.get("has_rich_emissive") and bpy.context.scene.world:
+                nt = core.ensure_nodes(bpy.context.scene.world)
+                bg = nt.nodes.get("Background")
+                if bg:
+                    bg.inputs["Color"].default_value = (0.09, 0.10, 0.13, 1.0)
+                    bg.inputs["Strength"].default_value = 0.60
+            if PLAN.get("interior_mode"):
+                # Nyalakan lampu interior asli, turunkan Lantai_Studio sedikit, & buka cutaway plafon agar isi ruangan jelas!
+                for lt in self.interior_lights:
+                    lt.hide_viewport = False
+                    lt.hide_render = False
+                fl = bpy.data.objects.get("Lantai_Studio")
+                if fl is not None:
+                    fl.location.z = -0.025
+                for nm in PLAN.get("cutaway_objects", []):
+                    o = self.objs.get(nm)
+                    if o is not None:
+                        o.hide_viewport = True
+                        o.hide_render = True
+
+        self.add_phase(0.05, _post_studio_tune, scale_by_speed=False)
         step += 1
 
         self.add_orbit_phase(
@@ -810,8 +1283,8 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             target=center,
             yaw0=front_yaw,
             yaw1=front_yaw + 360.0,
-            pitch0=68.0,
-            pitch1=68.0,
+            pitch0=hero_pitch,
+            pitch1=hero_pitch,
             dist0=hero_dist,
             dist1=hero_dist,
             dur=5.0,
@@ -823,7 +1296,7 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             blend_filename=f"{slug}_hasil.blend",
             target=center,
             yaw=front_yaw,
-            pitch=68.0,
+            pitch=hero_pitch,
             dist=hero_dist,
             hold_s=2.4,
             restore_subsurf_col=self.col,
@@ -841,12 +1314,8 @@ def main():
         raise SystemExit(f"[IMPORT_BLEND] FAILED — file .blend tidak ditemukan: {cfg['source_blend']}")
 
     os.makedirs(cfg["out_dir"], exist_ok=True)
-    plan = _inspect_source_blend(cfg)
+    plan = _inspect_and_prepare_source_blend(cfg)
 
-    # Salin .blend sumber hanya jika belum menunjuk file yang sama (aman saat re-import overwrite!)
-    dst_blend = os.path.join(cfg["out_dir"], "source_model.blend")
-    if os.path.normcase(os.path.abspath(cfg["source_blend"])) != os.path.normcase(os.path.abspath(dst_blend)):
-        shutil.copy2(cfg["source_blend"], dst_blend)
     for rf in ("blender_demo_core.py", "blender_demo_materials.py", "Jalankan Demo.bat"):
         src_rf = os.path.join(SCRIPT_DIR, rf)
         if os.path.isfile(src_rf):
@@ -860,7 +1329,8 @@ def main():
 
     print(
         f"[IMPORT_BLEND] OK | dir={cfg['out_dir']} | objs={plan['object_count']} | "
-        f"filtered={plan['filtered_helpers_count']} | steps={plan['total_steps']} | "
+        f"filtered={plan['filtered_helpers_count']} | front={plan['front_axis']}({plan['front_axis_source']}) | "
+        f"packed_tex={plan['packed_textures_count']} | steps={plan['total_steps']} | "
         f"chapters={len(plan['chapters']) + 1}",
         flush=True,
     )

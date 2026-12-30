@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.9.0 — Ultra-Detail Engine + i18n (ID/EN) + 3-Tier Calibration + SRT/Chapters + .blend Import Support:
+Versi: 0.10.0 — Universal .blend Importer + Edge-Case Hardening + Ultra-Detail Engine + i18n (ID/EN):
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.9.1"
+CORE_VERSION = "0.10.0"
 
 _I18N = {
     "id": {
@@ -670,10 +670,10 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
         if cam_obj is None:
             cam_data = bpy.data.cameras.new(cam_name)
             cam_data.lens = 50.0
-            cam_data.clip_start = max(0.005, r * 0.01)
-            cam_data.clip_end = max(100.0, r * 60.0)
             cam_obj = bpy.data.objects.new(cam_name, cam_data)
             link_to_col(cam_obj, col_studio)
+        cam_obj.data.clip_start = max(0.0005, min(0.05, r * 0.002))
+        cam_obj.data.clip_end = max(1000.0, r * 80.0)
         dist = recommended_orbit_distance(r, margin=1.50, fov_deg=39.6)
         cam_dir = _rotate_vec_for_front_axis((0.62, -0.70, 0.36), front_axis).normalized()
         cam_obj.location = center + cam_dir * dist
@@ -735,7 +735,7 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
                     duplicate_pairs.append(f"{sig_map[sig]} == {o.name}")
                 else:
                     sig_map[sig] = o.name
-        if len(o.data.materials) == 0:
+        if not any(s.material is not None for s in getattr(o, "material_slots", [])):
             no_material.append(o.name)
         sx, sy, sz = abs(o.scale.x), abs(o.scale.y), abs(o.scale.z)
         if min(sx, sy, sz) < 1e-5 or any(s < 0 for s in o.scale):
@@ -1358,16 +1358,35 @@ def save_calibration_screenshot(out_path, calibration=None):
 # ---------------------------------------------------------------------------
 # Camera / Viewport helpers
 # ---------------------------------------------------------------------------
+def configure_viewport_clip(radius):
+    """Sesuaikan clip_start & clip_end viewport 3D agar model super kecil (mm) maupun raksasa (CAD/kota) tidak terpotong."""
+    _, area, _, _ = find_view3d_context()
+    if not area:
+        return
+    r = max(0.005, float(radius))
+    sp = area.spaces[0]
+    sp.clip_start = max(0.0005, min(0.05, r * 0.002))
+    sp.clip_end = max(1000.0, r * 80.0)
+
+
 def set_view_orbit(target, yaw_deg, pitch_deg, dist):
     _, area, _, _ = find_view3d_context()
     if not area:
         return
-    rv3d = area.spaces[0].region_3d
+    sp = area.spaces[0]
+    rv3d = sp.region_3d
     rv3d.view_perspective = "PERSP"
     rv3d.view_location = Vector(target)
     rv3d.view_distance = dist
     e = Euler((math.radians(pitch_deg), 0.0, math.radians(yaw_deg)), "XYZ")
     rv3d.view_rotation = e.to_quaternion()
+    # Pastikan jarak ekstrem (perhiasan mm hingga gedung ratusan meter) bebas clipping di viewport
+    min_clip_end = max(1000.0, float(dist) * 25.0)
+    if sp.clip_end < min_clip_end:
+        sp.clip_end = min_clip_end
+    max_clip_start = max(0.0005, min(0.05, float(dist) * 0.004))
+    if sp.clip_start > max_clip_start:
+        sp.clip_start = max_clip_start
 
 
 def set_viewport_shading(mode):
@@ -2017,8 +2036,15 @@ class DemoDirector:
         self.add_phase(dur, _start, _tick)
 
     def add_scale_reveal_phase(self, objs_fn, idx, desc, shortcut="Shift+A", dur=2.0, keys=("Shift", "A"), mouse_btn="LMB", start_scale=(0.05, 0.05, 0.05), scale_from_center=True, stagger=0.0, click_each=False):
-        """Scale pop halus — aman untuk origin=(0,0,0), rotasi Euler/Quaternion, Parent-Child, & stagger click_each!"""
+        """Scale pop halus — aman untuk origin=(0,0,0), rotasi Euler/Quaternion, scale negatif/mini, Parent-Child, & stagger click_each!"""
         state = {}
+
+        def _signed_start(s_val, target_val):
+            mag = max(1e-4, abs(float(s_val)))
+            if abs(target_val) < 1e-6:
+                return mag
+            eff = min(mag, abs(target_val) * 0.25) if abs(target_val) < mag else mag
+            return math.copysign(eff, target_val)
 
         def _apply_scale_pose(o, sc0, loc0, piv_local, rot_m, rot_inv, sx, sy, sz):
             o.scale = Vector((sx, sy, sz))
@@ -2038,6 +2064,14 @@ class DemoDirector:
             if not objs:
                 return
             state["orig_scale"] = [o.scale.copy() for o in objs]
+            state["start_scales"] = [
+                Vector((
+                    _signed_start(start_scale[0], sc0.x),
+                    _signed_start(start_scale[1], sc0.y),
+                    _signed_start(start_scale[2], sc0.z),
+                ))
+                for sc0 in state["orig_scale"]
+            ]
             state["orig_loc"] = [o.location.copy() for o in objs]
             state["pivots_world"] = [compute_bounds([o], include_hidden=True)["center"] for o in objs]
             state["pivots_local"] = [
@@ -2047,11 +2081,11 @@ class DemoDirector:
             state["rot_m"] = [o.matrix_basis.to_quaternion().to_matrix() for o in objs]
             state["rot_inv"] = [m.inverted() for m in state["rot_m"]]
             state["pulsed"] = [False] * len(objs)
-            for i, (o, sc0, loc0, piv_l, rm, rinv) in enumerate(zip(objs, state["orig_scale"], state["orig_loc"], state["pivots_local"], state["rot_m"], state["rot_inv"])):
+            for i, (o, sc0, st0, loc0, piv_l, rm, rinv) in enumerate(zip(objs, state["orig_scale"], state["start_scales"], state["orig_loc"], state["pivots_local"], state["rot_m"], state["rot_inv"])):
                 hide_initially = bool(stagger > 0.0 and len(objs) > 1 and i > 0)
                 o.hide_viewport = hide_initially
                 o.hide_render = hide_initially
-                _apply_scale_pose(o, sc0, loc0, piv_l, rm, rinv, start_scale[0], start_scale[1], start_scale[2])
+                _apply_scale_pose(o, sc0, loc0, piv_l, rm, rinv, st0.x, st0.y, st0.z)
             select_only(objs)
             state["center"] = compute_bounds(objs, include_hidden=True)["center"]
             self.mouse_start = get_cursor_pos()
@@ -2062,7 +2096,7 @@ class DemoDirector:
                 return
             n = len(objs)
             active_pt = state["center"]
-            for i, (o, sc0, loc0, piv_w, piv_l, rm, rinv) in enumerate(zip(objs, state["orig_scale"], state["orig_loc"], state["pivots_world"], state["pivots_local"], state["rot_m"], state["rot_inv"])):
+            for i, (o, sc0, st0, loc0, piv_w, piv_l, rm, rinv) in enumerate(zip(objs, state["orig_scale"], state["start_scales"], state["orig_loc"], state["pivots_world"], state["pivots_local"], state["rot_m"], state["rot_inv"])):
                 lt = stagger_t(t, i, n, stagger)
                 if stagger > 0.0 and n > 1 and lt <= 0.0 and t < 1.0:
                     o.hide_viewport = True
@@ -2071,9 +2105,9 @@ class DemoDirector:
                 o.hide_viewport = False
                 o.hide_render = False
                 e = max(0.02, ease_out_back(lt))
-                sx = start_scale[0] + (sc0.x - start_scale[0]) * e
-                sy = start_scale[1] + (sc0.y - start_scale[1]) * e
-                sz = start_scale[2] + (sc0.z - start_scale[2]) * e
+                sx = st0.x + (sc0.x - st0.x) * e
+                sy = st0.y + (sc0.y - st0.y) * e
+                sz = st0.z + (sc0.z - st0.z) * e
                 _apply_scale_pose(o, sc0, loc0, piv_l, rm, rinv, sx, sy, sz)
                 if 0.0 < lt < 1.0:
                     active_pt = piv_w

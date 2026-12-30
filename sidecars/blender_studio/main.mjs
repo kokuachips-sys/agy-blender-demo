@@ -169,7 +169,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.9.1' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.10.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -563,7 +563,7 @@ function scanProjects(outputDir) {
     const hqRel = 'renders/hero_cycles_hq.png';
     const hasHqRender = existsSync(path.join(pDir, hqRel));
     const isImported = existsSync(path.join(pDir, 'import_plan.json'));
-    const currentPluginVer = String(PLUGIN_META.version || '0.9.1');
+    const currentPluginVer = String(PLUGIN_META.version || '0.10.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -618,7 +618,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.9.1',
+      version: PLUGIN_META.version || '0.10.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1559,8 +1559,12 @@ async function handleImportBlend(data) {
   const preset = PRESET_MAP.has(String(data?.preset || '').toLowerCase()) ? String(data.preset).toLowerCase() : settings.detail_preset;
   const order = ['smart', 'bottom_up', 'collection', 'size_desc'].includes(data?.order) ? data.order : 'smart';
   const anim = ['mixed', 'scale', 'slide'].includes(data?.anim) ? data.anim : 'mixed';
-  const frontAxis = ['-Y', '+Y', '+X', '-X'].includes(String(data?.front_axis || '').toUpperCase()) ? String(data.front_axis).toUpperCase() : '-Y';
+  const rawFront = String(data?.front_axis || 'AUTO').toUpperCase();
+  const frontAxis = ['AUTO', '-Y', '+Y', '+X', '-X'].includes(rawFront) ? rawFront : 'AUTO';
   const autoGround = data?.auto_ground !== false;
+  const autoCenter = data?.auto_center !== false;
+  const autoSplit = data?.auto_split !== false;
+  const interior = data?.interior === true;
 
   const baseFlags = ['--background', '--factory-startup'];
   if (settings.gpu_backend === 'opengl') baseFlags.push('--gpu-backend', 'opengl');
@@ -1577,6 +1581,9 @@ async function handleImportBlend(data) {
     `--anim=${anim}`,
     `--front=${frontAxis}`,
     `--auto-ground=${autoGround ? '1' : '0'}`,
+    `--auto-center=${autoCenter ? '1' : '0'}`,
+    `--auto-split=${autoSplit ? '1' : '0'}`,
+    `--interior=${interior ? '1' : '0'}`,
     `--lang=${settings.language || 'id'}`,
   ];
 
@@ -1619,6 +1626,8 @@ async function handleImportBlend(data) {
     const okLine = step1.combined.split(/\r?\n/).find((l) => l.includes('[IMPORT_BLEND] OK')) || '';
     const objsM = okLine.match(/objs=(\d+)/);
     const stepsM = okLine.match(/steps=(\d+)/);
+    const frontM = okLine.match(/front=([^\s|]+)/);
+    const texM = okLine.match(/packed_tex=(\d+)/);
 
     return {
       status: 200,
@@ -1630,6 +1639,8 @@ async function handleImportBlend(data) {
         dir: targetDir,
         objects_count: objsM ? Number(objsM[1]) : null,
         total_steps: stepsM ? Number(stepsM[1]) : null,
+        front_axis: frontM ? frontM[1] : frontAxis,
+        packed_textures: texM ? Number(texM[1]) : 0,
         qa_passed: qaPassed,
         audit_line: auditLine,
         duration_s: durationS,
@@ -1797,7 +1808,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.9.1',
+            version: PLUGIN_META.version || '0.10.0',
             port,
           },
         });
@@ -1928,7 +1939,7 @@ function startStandaloneHttp() {
   server.listen(port, host, () => {
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.9.1'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.10.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

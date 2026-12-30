@@ -55,11 +55,11 @@ Semua gambar berikut dihasilkan secara prosedural langsung di Blender 5.3 melalu
       <ul>
         <li>Jalan otomatis sebagai <strong>Sidecar Panel</strong> Antigravity <em>dan</em> server mandiri (<code>http://127.0.0.1:24280</code>) via shortcut Desktop / <a href="./Buka%20Pengaturan.bat">Buka Pengaturan.bat</a>.</li>
         <li>Pilih preset <strong>Low / Medium / High / Ultra</strong> satu klik, slider kecepatan (<code>0.5×–3.0×</code>), GPU backend (<code>OpenGL</code>/<code>Vulkan</code>), bahasa HUD (<code>ID</code>/<code>EN</code>), serta <strong>9 sakelar fitur</strong>.</li>
-        <li><strong>Galeri Demo Lokal:</strong> <strong>+ Import <code>.blend</code> Sendiri</strong> (ubah file <code>.blend</code> manual jadi demo terpandu 1-klik!), Lightbox multi-sudut, <strong>Cek Headless</strong>, <strong>Export GLB</strong>, <strong>Export SRT + Chapters</strong>, <strong>Render HQ Cycles</strong>, <strong>Update Engine Massal</strong>, <strong>Self-Update 1-Klik</strong>, &amp; <strong>Kalibrasi UI Global</strong>.</li>
+        <li><strong>Galeri Demo Lokal:</strong> <strong>+ Import <code>.blend</code> Sendiri v0.10.0</strong> (auto-pack tekstur, bake Empty/Armature, auto-split mesh tunggal, auto-center XY, mode Interior Cutaway, &amp; auto Front-Axis!), Lightbox multi-sudut, <strong>Cek Headless</strong>, <strong>Export GLB</strong>, <strong>Export SRT + Chapters</strong>, <strong>Render HQ Cycles</strong>, <strong>Update Engine Massal</strong>, <strong>Self-Update 1-Klik</strong>, &amp; <strong>Kalibrasi UI Global</strong>.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>Core Engine v0.9.0 &amp; PBR v0.5.0</h3>
+      <h3>Core Engine v0.10.0 &amp; PBR v0.5.0</h3>
       <ul>
         <li>Proyeksi kursor 3D &amp; tombol UI sadar <strong>Per-Monitor DPI v2</strong> dengan <strong>kalibrasi 3 lapis</strong>, <strong>i18n HUD (ID/EN)</strong>, generator subtitle <strong>.SRT &amp; YouTube Chapters</strong>, rotasi <code>QUATERNION</code>, serta NumPy calibration &amp; O(N) audit.</li>
         <li>Animasi lengkap: Scale Reveal (<code>click_each</code>), Slide Assembly, Mesh Build per-face, Tube/Curve, Modifier Ramp, Boolean Multi-Cutter, <strong>Real Edit Mode</strong>, Uji Mekanis, Wireframe, PBR Bertahap, Studio 4-Lampu, &amp; Orbit 360°.</li>
@@ -91,7 +91,7 @@ flowchart LR
     R --> CFG
     R --> GEN["Generasi model_geometry.py & model_demo.py"]
     GEN --> QA["Headless-First QA (run_headless_check.py + Contact Sheet)"]
-    QA -->|"[AUDIT] PASS"| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.9.0)"]
+    QA -->|"[AUDIT] PASS"| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.10.0)"]
     OUT --> BL["Blender 4.x / 5.x + Win32 Cursor & HUD + .blend"]
 ```
 
@@ -212,14 +212,14 @@ agy-blender-demo/
 │       └── ui.html                          # Antarmuka host-native Blender Demo Studio
 └── skills/
     └── blender-guided-demo/
-        ├── SKILL.md                         # Panduan workflow engine v0.9.0
+        ├── SKILL.md                         # Panduan workflow engine v0.10.0
         ├── references/blender5-notes.md
         ├── scripts/
-        │   ├── blender_demo_core.py         # Core engine v0.9.0 (i18n, 3-tier cal, SRT/Chapters)
+        │   ├── blender_demo_core.py         # Core engine v0.10.0 (i18n, 3-tier cal, SRT/Chapters)
         │   ├── blender_demo_materials.py    # Library PBR v0.5.0 (Carbon, Brushed, Flakes)
         │   ├── Jalankan Demo.bat            # Launcher portabel tiap proyek demo
         │   ├── run_headless_check.py        # Runner QA headless + generator --export-srt
-        │   ├── import_blend_to_demo.py      # Konverter otomatis .blend buatan sendiri -> demo
+        │   ├── import_blend_to_demo.py      # Konverter universal .blend -> demo (10 edge cases)
         │   ├── export_glb.py                # Exporter glTF 2.0 (.glb) headless Y-up
         │   └── render_hq.py                 # Renderer Cycles HQ 1080p denoised headless
         └── templates/
@@ -234,7 +234,7 @@ agy-blender-demo/
 
 - [x] Engine multi-bab `Low / Medium / High / Ultra` hingga 120+ langkah + real Edit Mode
 - [x] Panel **Blender Demo Studio** dual-mode (Sidecar + Standalone browser) dengan shortcut Desktop & auto-start
-- [x] **+ Import `.blend` Sendiri** (ubah file `.blend` buatan manual/download jadi demo terpandu portabel 1-klik dengan urutan Bawah→Atas / Per Koleksi / Besar→Kecil)
+- [x] **+ Import `.blend` Sendiri v0.10.0** (konverter universal dengan 10 proteksi edge-case: auto-pack tekstur anti-pink, bake Empty FBX/GLB & preservasi Armature/pose, auto-split single mesh / face-by-face Mesh Build, auto-center XY + auto-clip, multi-material `OBJECT`/`DATA` & scale negatif aman, Collection Instances & Geometry Nodes, bersih Action/Constraint, batas aman Edit Mode ≤25k poly, mode Interior Cutaway, & deteksi `front_axis` otomatis)
 - [x] Galeri multi-sudut Lightbox, **Cek Headless**, **Export GLB**, **Export SRT & YouTube Chapters**, **Render HQ Cycles**, **Update Engine Massal**, **Self-Update 1-Klik**, & **Kalibrasi UI Global**
 - [x] CI GitHub Actions otomatis (validasi JSON, JS, Python, PowerShell AST, & Studio API smoke test — Node 24 native)
 - [ ] Render turntable video animasi 360° (MP4/FFmpeg) opsional langsung dari Galeri Demo Studio
