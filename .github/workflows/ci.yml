@@ -192,12 +192,12 @@ jobs:
                   assert.equal(dupPlan.status, 400);
                   const emptyPlan = await fetch(base + '/api/projects/plan', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'ci_demo', chapters: [] }) });
                   assert.equal(emptyPlan.status, 400);
-                  const dollarTitle = 'Promo $& $\x27 $100';
+                  const dollarTitle = 'Promo \x24& \x24\x27 \x24100';
                   const dollarRes = await fetch(base + '/api/projects/plan', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'ci_demo', title: dollarTitle }) });
                   assert.equal(dollarRes.status, 200);
                   const demoTxt = fs.readFileSync(path.join(pDir, 'model_demo.py'), 'utf8');
-                  assert.ok(demoTxt.includes('demo_title = ' + JSON.stringify(dollarTitle)), 'Expected literal $ title in model_demo.py');
-                  assert.ok(demoTxt.split('\n').length <= 4, 'model_demo.py must not be corrupted by $ replacement');
+                  assert.ok(demoTxt.includes('demo_title = ' + JSON.stringify(dollarTitle)), 'Expected literal dollar title in model_demo.py');
+                  assert.ok(demoTxt.split('\n').length <= 4, 'model_demo.py must not be corrupted by dollar replacement');
                   const headVid = await fetch(base + '/api/video?project=ci_demo', { method: 'HEAD' });
                   assert.equal(headVid.status, 200);
                   assert.equal(headVid.headers.get('accept-ranges'), 'bytes');
