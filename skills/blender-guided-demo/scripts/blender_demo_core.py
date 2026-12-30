@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.14.0"
+CORE_VERSION = "0.14.1"
 
 _I18N = {
     "id": {

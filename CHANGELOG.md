@@ -2,6 +2,14 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.14.1] — 2026-12-30
+
+### Fixed & Polished (Hardening dari Pengujian Fuzzing & Visual Langsung)
+- **Fix Crash Server `GET /api/video` pada Header `Range` Tidak Valid (`main.mjs`):** mengganti parser Range sederhana dengan `parseByteRange()` penuh sesuai RFC 9110 — menolak range terbalik (`bytes=500-100`) & out-of-bounds (`bytes=999999999-`) dengan **`HTTP 416 Range Not Satisfiable`**, mendukung *suffix range* (`bytes=-100`), menambah `.on('error')` stream handler, dan global `uncaughtException` guard agar server Studio kebal crash.
+- **HTTP Status Semantik `400` & `413` (`readRequestJson`):** JSON rusak kini membalas **`HTTP 400 Bad Request`** (bukan `500`) dan payload > 1 MB membalas **`HTTP 413 Payload Too Large`** tanpa memutus socket paksa — lengkap dengan uji regresi di CI (`ci.yml`).
+- **Horizon Studio Cyclorama Mulus pada `render_turntable.py`:** memperluas skala `Lantai_Studio` secara otomatis (`max(36 m, radius × 42)`) dan `clip_end` (`radius × 140`) saat render Turntable MP4 agar garis tepi lantai tidak lagi tampak di cakrawala model berukuran besar (seperti truk 12,6 m).
+- **Tata Letak Kartu Galeri 2-Baris Lebih Rapi (`ui.html`):** memisahkan tombol kartu menjadi **Baris Aksi Utama** (`Jalankan Demo`, `Putar MP4`, `Edit Bab`, `Cek Headless`, `Galeri`, `Buka Folder`) dan **Baris Alat Ekspor & Render** dengan pemisah halus agar mudah dipindai.
+
 ## [0.14.0] — 2026-12-30
 
 ### Added

@@ -144,6 +144,17 @@ def main():
             obj.hide_viewport = True
 
     center, size, radius = _compute_visible_bounds()
+
+    # Perluas Lantai_Studio sementara agar garis cakrawala menghilang mulus seperti infinite cyclorama studio
+    floor_obj = bpy.data.objects.get("Lantai_Studio")
+    if floor_obj is not None and floor_obj.type == "MESH":
+        cur_w = max(1.0, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
+        want_w = max(36.0, radius * 42.0)
+        if cur_w < want_w:
+            mult = want_w / cur_w
+            floor_obj.scale.x *= mult
+            floor_obj.scale.y *= mult
+
     start_yaw = _detect_front_yaw(blend_path, cfg["front_axis"])
     elev = math.radians(cfg["pitch_deg"])
     lens_mm = 50.0
@@ -172,7 +183,7 @@ def main():
     cam_data = bpy.data.cameras.new("__Turntable_Cam__")
     cam_data.lens = 50.0
     cam_data.clip_start = max(0.0005, min(0.05, radius * 0.002))
-    cam_data.clip_end = max(1000.0, radius * 80.0)
+    cam_data.clip_end = max(1000.0, radius * 140.0)
     cam_obj = bpy.data.objects.new("__Turntable_Cam__", cam_data)
     sc.collection.objects.link(cam_obj)
 

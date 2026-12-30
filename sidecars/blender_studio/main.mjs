@@ -170,7 +170,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.14.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.14.1' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -596,7 +596,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.14.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.14.1');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -656,7 +656,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.14.0',
+      version: PLUGIN_META.version || '0.14.1',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1040,7 +1040,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.14.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.14.1').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1220,7 +1220,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.14.0'),
+      plugin_version: String(PLUGIN_META.version || '0.14.1'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1740,7 +1740,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.14.0'),
+        plugin_version: String(PLUGIN_META.version || '0.14.1'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -2450,26 +2450,54 @@ function readRequestJson(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let tooLarge = false;
     req.on('data', (chunk) => {
       total += chunk.length;
       if (total > 1024 * 1024) {
-        reject(new Error('Body terlalu besar'));
-        req.destroy();
+        tooLarge = true;
+        chunks.length = 0;
+        if (total > 4 * 1024 * 1024) {
+          req.resume();
+        }
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (tooLarge) {
+        return reject(Object.assign(new Error('Body terlalu besar (maksimal 1 MB).'), { statusCode: 413 }));
+      }
       const text = Buffer.concat(chunks).toString('utf8').trim();
       if (!text) return resolve({});
       try {
         resolve(JSON.parse(text));
       } catch {
-        reject(new Error('JSON tidak valid'));
+        reject(Object.assign(new Error('Body JSON tidak valid.'), { statusCode: 400 }));
       }
     });
     req.on('error', reject);
   });
+}
+
+function parseByteRange(rangeHeader, total) {
+  if (!rangeHeader || total <= 0) return null;
+  const m = String(rangeHeader).trim().match(/^bytes=(\d*)-(\d*)$/i);
+  if (!m || (!m[1] && !m[2])) return { invalid: true };
+  let start;
+  let end;
+  if (!m[1]) {
+    const suffix = parseInt(m[2], 10);
+    if (!Number.isFinite(suffix) || suffix <= 0) return { invalid: true };
+    start = Math.max(0, total - suffix);
+    end = total - 1;
+  } else {
+    start = parseInt(m[1], 10);
+    end = m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+    return { invalid: true };
+  }
+  return { invalid: false, start, end };
 }
 
 function openUrlInBrowser(url) {
@@ -2525,7 +2553,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.14.0',
+            version: PLUGIN_META.version || '0.14.1',
             port,
           },
         });
@@ -2593,10 +2621,17 @@ function startStandaloneHttp() {
         const total = st.size;
         const range = req.headers.range;
         if (range) {
-          const m = String(range).match(/bytes=(\d*)-(\d*)/);
-          const start = m && m[1] ? Math.min(total - 1, parseInt(m[1], 10)) : 0;
-          const end = m && m[2] ? Math.min(total - 1, parseInt(m[2], 10)) : total - 1;
-          const chunkSize = Math.max(1, end - start + 1);
+          const parsed = parseByteRange(range, total);
+          if (!parsed || parsed.invalid) {
+            res.writeHead(416, {
+              'Content-Range': `bytes */${total}`,
+              'Accept-Ranges': 'bytes',
+            });
+            res.end();
+            return;
+          }
+          const { start, end } = parsed;
+          const chunkSize = end - start + 1;
           res.writeHead(206, {
             'Content-Range': `bytes ${start}-${end}/${total}`,
             'Accept-Ranges': 'bytes',
@@ -2604,7 +2639,9 @@ function startStandaloneHttp() {
             'Content-Type': 'video/mp4',
             'Cache-Control': 'no-cache',
           });
-          createReadStream(mp4Path, { start, end }).pipe(res);
+          const stream = createReadStream(mp4Path, { start, end });
+          stream.on('error', () => { try { res.end(); } catch {} });
+          stream.pipe(res);
           return;
         }
         res.writeHead(200, {
@@ -2613,7 +2650,9 @@ function startStandaloneHttp() {
           'Content-Type': 'video/mp4',
           'Cache-Control': 'no-cache',
         });
-        createReadStream(mp4Path).pipe(res);
+        const stream = createReadStream(mp4Path);
+        stream.on('error', () => { try { res.end(); } catch {} });
+        stream.pipe(res);
         return;
       }
       if (method === 'GET' && pathname === '/api/preview') {
@@ -2702,8 +2741,13 @@ function startStandaloneHttp() {
       }
       sendJson({ status: 404, body: { ok: false, error: 'Endpoint tidak ditemukan.' } });
     } catch (err) {
-      sendJson({ status: 500, body: { ok: false, error: String(err?.message || err) } });
+      const code = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+      sendJson({ status: code, body: { ok: false, error: String(err?.message || err) } });
     }
+  });
+
+  process.on('uncaughtException', (err) => {
+    console.error('[Blender Demo Studio] Guarded uncaughtException:', err?.message || err);
   });
 
   server.on('error', (err) => {
@@ -2725,7 +2769,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.14.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.14.1'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');
