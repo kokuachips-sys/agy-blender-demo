@@ -994,7 +994,7 @@ def _generate_demo_script(plan):
     title_lit = json.dumps(plan.get("title", "Demo Model .blend"), ensure_ascii=False)
     header = (
         f'"""\n'
-        f'model_demo.py — Demo modeling 3D terpandu otomatis dari model 3D pengguna (agy-blender-demo v0.13.0).\n'
+        f'model_demo.py — Demo modeling 3D terpandu otomatis dari model 3D pengguna (agy-blender-demo v0.14.0).\n'
         f'100% portabel: memuat geometri, tekstur packed, Armature/pose, UV, modifier & material asli (DATA/OBJECT).\n'
         f'"""\n'
         f'demo_title = {title_lit}\n'
@@ -1017,6 +1017,8 @@ import blender_demo_materials as matlib
 
 with open(os.path.join(SCRIPT_DIR, "import_plan.json"), "r", encoding="utf-8") as _fh:
     PLAN = json.load(_fh)
+total_steps = int(PLAN.get("total_steps", total_steps))
+demo_title = str(PLAN.get("title", demo_title))
 
 
 class ImportedBlendDemoDirector(core.DemoDirector):

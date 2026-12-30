@@ -45,6 +45,37 @@ jobs:
           node --check sidecars/blender_studio/main.mjs
           Write-Host "[JS OK] sidecars/blender_studio/main.mjs"
 
+      - name: Validate ui.html inline JS, DOM IDs & Sidecar/HTTP route parity
+        shell: pwsh
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const os = require('node:os');
+            const path = require('node:path');
+            const assert = require('node:assert/strict');
+            const { execFileSync } = require('node:child_process');
+            const html = fs.readFileSync('sidecars/blender_studio/ui.html', 'utf8');
+            const mainJs = fs.readFileSync('sidecars/blender_studio/main.mjs', 'utf8');
+            const m = html.match(/<script>([\s\S]*?)<\/script>/);
+            assert.ok(m, 'Missing inline <script> in ui.html');
+            const tmp = path.join(os.tmpdir(), 'ci_ui_inline.js');
+            fs.writeFileSync(tmp, m[1], 'utf8');
+            try { execFileSync(process.execPath, ['--check', tmp], { stdio: 'inherit' }); } finally { fs.unlinkSync(tmp); }
+            const htmlPart = html.slice(0, html.indexOf('<script>'));
+            const idsInHtml = new Set([...htmlPart.matchAll(/\bid=[\x22']([^\x22']+)[\x22']/g)].map(x => x[1]));
+            const idsUsed = [...new Set([...m[1].matchAll(/getElementById\([\x22']([^\x22']+)[\x22']\)/g)].map(x => x[1]))];
+            const missing = idsUsed.filter(id => !idsInHtml.has(id));
+            assert.deepEqual(missing, [], 'Missing DOM IDs in ui.html: ' + missing.join(', '));
+            const uiApis = [...new Set([...m[1].matchAll(/[\x22'](\/api\/[a-z0-9/_-]+)[\x22']/gi)].map(x => x[1]))];
+            const scBlock = mainJs.slice(mainJs.indexOf('async function startSidecarMode'), mainJs.indexOf('function readRequestJson'));
+            const httpBlock = mainJs.slice(mainJs.indexOf('function startStandaloneHttp'));
+            for (const ep of uiApis) {
+              assert.ok(scBlock.includes('\x27' + ep + '\x27'), 'Route missing in SidecarMode: ' + ep);
+              assert.ok(httpBlock.includes('\x27' + ep + '\x27'), 'Route missing in StandaloneHttp: ' + ep);
+            }
+            console.log('[UI AUDIT OK] inline JS valid, ' + idsUsed.length + ' DOM IDs verified, ' + uiApis.length + ' API routes in full parity');
+          "
+
       - name: Check Python scripts & templates syntax
         shell: pwsh
         run: |
@@ -100,10 +131,17 @@ jobs:
                 assert.equal(cal.calibration.shading_offsets_from_right.RENDERED, 38);
                 const badRepo = await fetch(base + '/api/update-apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo: 'evil/fake' }) });
                 assert.equal(badRepo.status, 400);
-                for (const ep of ['/api/projects/export-glb', '/api/projects/export-srt', '/api/projects/render-hq', '/api/projects/render-turntable', '/api/projects/render-sheet', '/api/projects/chapters', '/api/projects/delete', '/api/projects/sync-runtime']) {
+                for (const ep of ['/api/projects/export-glb', '/api/projects/export-srt', '/api/projects/render-hq', '/api/projects/render-turntable', '/api/projects/render-sheet', '/api/projects/chapters', '/api/projects/delete', '/api/projects/sync-runtime', '/api/projects/plan-get', '/api/projects/export-zip']) {
                   const bad = await fetch(base + ep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: '..', confirm: true }) });
                   assert.equal(bad.status, 400, 'Expected 400 on path traversal for ' + ep);
                 }
+                const badPlanPut = await fetch(base + '/api/projects/plan', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: '..' }) });
+                assert.equal(badPlanPut.status, 400);
+                const expCfg = await (await fetch(base + '/api/config/export')).json();
+                assert.equal(expCfg.ok, true);
+                assert.equal(expCfg.bundle.settings.output_dir, '');
+                const badImpCfg = await fetch(base + '/api/config/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                assert.equal(badImpCfg.status, 400);
                 const badSample = await fetch(base + '/api/projects/create-sample', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug: '..' }) });
                 assert.equal(badSample.status, 400);
                 const unconfirmedDel = await fetch(base + '/api/projects/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'nonexistent' }) });

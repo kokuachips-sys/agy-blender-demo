@@ -170,7 +170,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.13.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.14.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -574,6 +574,17 @@ function scanProjects(outputDir) {
         turntableSizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
       } catch {}
     }
+    let zipFile = null;
+    let zipSizeMb = null;
+    const zipRel = `exports/${slug}_portable.zip`;
+    const zipFull = path.join(pDir, zipRel);
+    if (existsSync(zipFull)) {
+      try {
+        const st = statSync(zipFull);
+        zipFile = zipRel;
+        zipSizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
+      } catch {}
+    }
     const planPath = path.join(pDir, 'import_plan.json');
     const isImported = existsSync(planPath);
     let sourceFormat = null;
@@ -585,7 +596,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.13.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.14.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -617,6 +628,8 @@ function scanProjects(outputDir) {
       hq_render_file: hasHqRender ? hqRel : null,
       turntable_file: turntableFile,
       turntable_size_mb: turntableSizeMb,
+      zip_file: zipFile,
+      zip_size_mb: zipSizeMb,
       dims_pass: dimsPass,
       dims_count: dimsCount,
       preview_file: previewFile,
@@ -643,7 +656,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.13.0',
+      version: PLUGIN_META.version || '0.14.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1027,7 +1040,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.13.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.14.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1207,7 +1220,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.13.0'),
+      plugin_version: String(PLUGIN_META.version || '0.14.0'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1711,6 +1724,268 @@ async function handleCreateSampleDemo(data) {
   }
 }
 
+const activeZipExports = new Set();
+
+function handleExportConfig() {
+  const s = loadSettings();
+  const portableSettings = {
+    ...s,
+    output_dir: '',
+    blender_exe: '',
+  };
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      bundle: {
+        schema_version: 1,
+        service: 'agy-blender-demo',
+        plugin_version: String(PLUGIN_META.version || '0.14.0'),
+        exported_at: new Date().toISOString(),
+        settings: portableSettings,
+        ui_calibration: loadGlobalCalibration(),
+      },
+    },
+  };
+}
+
+function handleImportConfig(data) {
+  const src = (data && typeof data === 'object' && data.bundle && typeof data.bundle === 'object') ? data.bundle : data;
+  if (!src || typeof src !== 'object' || (!src.settings && !src.ui_calibration)) {
+    return { status: 400, body: { ok: false, error: 'File JSON backup tidak valid — harus berisi "settings" atau "ui_calibration".' } };
+  }
+  const current = loadSettings();
+  let savedSettings = current;
+  if (src.settings && typeof src.settings === 'object') {
+    const incoming = { ...src.settings };
+    if (data?.include_paths !== true) {
+      incoming.output_dir = current.output_dir;
+      incoming.blender_exe = current.blender_exe;
+    }
+    savedSettings = saveSettingsAtomic({
+      ...current,
+      ...incoming,
+      features: {
+        ...current.features,
+        ...(incoming.features && typeof incoming.features === 'object' ? incoming.features : {}),
+      },
+    });
+  }
+  let savedCal = loadGlobalCalibration();
+  if (src.ui_calibration && typeof src.ui_calibration === 'object') {
+    savedCal = sanitizeCalibration(src.ui_calibration);
+    mkdirSync(path.dirname(USER_CALIBRATION_PATH), { recursive: true });
+    writeFileSync(USER_CALIBRATION_PATH, JSON.stringify(savedCal, null, 2) + '\n', 'utf8');
+  }
+  const resolvedOutputDir = resolveOutputDir(savedSettings);
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      imported: true,
+      settings: savedSettings,
+      calibration: savedCal,
+      resolved_output_dir: resolvedOutputDir,
+      blender: detectBlender(savedSettings.blender_exe, true),
+      projects: scanProjects(resolvedOutputDir),
+    },
+  };
+}
+
+function handleGetProjectPlan(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const planPath = path.join(pDir, 'import_plan.json');
+  if (!existsSync(planPath)) {
+    return { status: 404, body: { ok: false, error: 'Editor Bab hanya tersedia untuk proyek hasil + Import Model 3D.' } };
+  }
+  const plan = readJsonSafe(planPath, null);
+  if (!plan || !Array.isArray(plan.chapters)) {
+    return { status: 500, body: { ok: false, error: 'File import_plan.json tidak valid.' } };
+  }
+  return { status: 200, body: { ok: true, project: String(data.project).trim(), plan } };
+}
+
+function handlePutProjectPlan(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const slug = String(data.project).trim();
+  const planPath = path.join(pDir, 'import_plan.json');
+  if (!existsSync(planPath)) {
+    return { status: 404, body: { ok: false, error: 'File import_plan.json tidak ditemukan.' } };
+  }
+  const plan = readJsonSafe(planPath, null);
+  if (!plan || !Array.isArray(plan.chapters)) {
+    return { status: 500, body: { ok: false, error: 'File import_plan.json rusak.' } };
+  }
+
+  if (typeof data?.title === 'string' && data.title.trim()) {
+    plan.title = data.title.trim().slice(0, 120);
+  }
+  if (['mixed', 'scale', 'slide'].includes(data?.anim)) {
+    plan.anim = data.anim;
+  }
+  const rawFront = String(data?.front_axis || '').toUpperCase();
+  if (['-Y', '+Y', '+X', '-X'].includes(rawFront)) {
+    plan.front_axis = rawFront;
+    plan.front_axis_source = 'manual';
+  }
+  if (typeof data?.include_wireframe === 'boolean') {
+    plan.include_wireframe = data.include_wireframe;
+  }
+  if (typeof data?.interior_mode === 'boolean') {
+    plan.interior_mode = data.interior_mode;
+  }
+
+  if (Array.isArray(data?.chapters) && data.chapters.length > 0) {
+    const validObjSet = new Set(Array.isArray(plan.object_names) ? plan.object_names : []);
+    const cleanChapters = [];
+    const seenObjs = new Set();
+    for (const ch of data.chapters) {
+      if (!ch || !Array.isArray(ch.groups)) continue;
+      const cleanTitle = String(ch.title || '').trim().slice(0, 80) || `Bab ${cleanChapters.length + 1}`;
+      const cleanGroups = [];
+      for (const grp of ch.groups) {
+        if (!Array.isArray(grp)) continue;
+        const names = grp.filter((n) => typeof n === 'string' && (validObjSet.size === 0 || validObjSet.has(n)));
+        if (names.length > 0) {
+          names.forEach((n) => seenObjs.add(n));
+          cleanGroups.push(names);
+        }
+      }
+      if (cleanGroups.length > 0) {
+        cleanChapters.push({ title: cleanTitle, groups: cleanGroups });
+      }
+    }
+    if (cleanChapters.length === 0) {
+      return { status: 400, body: { ok: false, error: 'Daftar bab tidak boleh kosong.' } };
+    }
+    if (validObjSet.size > 0 && seenObjs.size !== validObjSet.size) {
+      return { status: 400, body: { ok: false, error: 'Perubahan bab harus tetap menyertakan seluruh objek model.' } };
+    }
+    plan.chapters = cleanChapters;
+  }
+
+  const buildSteps = plan.chapters.reduce((acc, ch) => acc + (Array.isArray(ch.groups) ? ch.groups.length : 0), 0);
+  const matCount = Array.isArray(plan.material_groups) && plan.material_groups.length > 0 ? plan.material_groups.length : 1;
+  plan.total_steps = 2 + buildSteps + (plan.hero_mesh ? 1 : 0) + (plan.include_wireframe ? 1 : 0) + matCount + 2;
+
+  const tmpPlan = `${planPath}.tmp.${process.pid}`;
+  writeFileSync(tmpPlan, JSON.stringify(plan, null, 2) + '\n', 'utf8');
+  try {
+    renameSync(tmpPlan, planPath);
+  } catch {
+    copyFileSync(tmpPlan, planPath);
+    try { unlinkSync(tmpPlan); } catch {}
+  }
+
+  // Sinkronkan juga literal demo_title & total_steps di model_demo.py agar scanProjects() & timeline cocok 100%!
+  const demoPy = path.join(pDir, 'model_demo.py');
+  if (existsSync(demoPy)) {
+    try {
+      let src = readFileSync(demoPy, 'utf8');
+      src = src.replace(/^demo_title\s*=\s*.*$/m, `demo_title = ${JSON.stringify(plan.title)}`);
+      src = src.replace(/^total_steps\s*=\s*\d+$/m, `total_steps = ${plan.total_steps}`);
+      writeFileSync(demoPy, src, 'utf8');
+    } catch {}
+  }
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      project: slug,
+      saved: true,
+      total_steps: plan.total_steps,
+      plan,
+      projects: scanProjects(outDir),
+    },
+  };
+}
+
+function copyDirClean(srcDir, dstDir, skipZipName) {
+  mkdirSync(dstDir, { recursive: true });
+  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+    const nm = entry.name;
+    if (nm === '__pycache__' || nm.startsWith('.source_model.tmp') || nm.endsWith('.pyc')) continue;
+    const srcPath = path.join(srcDir, nm);
+    const dstPath = path.join(dstDir, nm);
+    if (entry.isDirectory()) {
+      copyDirClean(srcPath, dstPath, skipZipName);
+    } else if (entry.isFile()) {
+      if (skipZipName && nm.toLowerCase() === skipZipName.toLowerCase()) continue;
+      copyFileSync(srcPath, dstPath);
+    }
+  }
+}
+
+async function handleExportZip(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const slug = String(data.project).trim();
+  if (activeZipExports.has(slug)) {
+    return { status: 409, body: { ok: false, error: `Ekspor ZIP untuk "${slug}" sedang berjalan.` } };
+  }
+
+  const zipName = `${slug}_portable.zip`;
+  const relZip = `exports/${zipName}`;
+  const outZip = path.join(pDir, 'exports', zipName);
+  const tmpRoot = path.join(os.tmpdir(), `agy-zip-${slug}-${Date.now()}`);
+  const stageDir = path.join(tmpRoot, slug);
+
+  activeZipExports.add(slug);
+  const startedAt = Date.now();
+  try {
+    mkdirSync(path.dirname(outZip), { recursive: true });
+    copyDirClean(pDir, stageDir, zipName);
+    const psCmd = `Compress-Archive -LiteralPath '${stageDir.replace(/'/g, "''")}' -DestinationPath '${outZip.replace(/'/g, "''")}' -CompressionLevel Optimal -Force`;
+    await new Promise((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCmd],
+        { timeout: 180000, windowsHide: true },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+    if (!existsSync(outZip)) {
+      return { status: 500, body: { ok: false, error: 'File ZIP tidak terbentuk.' } };
+    }
+    const st = statSync(outZip);
+    const sizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
+    const durationS = Math.round(((Date.now() - startedAt) / 1000) * 10) / 10;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        project: slug,
+        exported: true,
+        zip_file: relZip,
+        zip_path: outZip,
+        zip_size_mb: sizeMb,
+        duration_s: durationS,
+        projects: scanProjects(outDir),
+      },
+    };
+  } catch (err) {
+    return { status: 500, body: { ok: false, error: `Export ZIP gagal: ${String(err?.message || err)}` } };
+  } finally {
+    activeZipExports.delete(slug);
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
+  }
+}
+
 function handleProjectVideoJson(data) {
   const settings = loadSettings();
   const outDir = resolveOutputDir(settings);
@@ -1750,7 +2025,7 @@ function handleDeleteProject(data) {
     return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid atau tidak ditemukan.' } };
   }
   const slug = String(data.project).trim();
-  if (activeHeadlessChecks.has(slug) || activeGlbExports.has(slug) || activeSrtExports.has(slug) || activeHqRenders.has(slug) || activeTurntables.has(slug) || activeSheetRenders.has(slug)) {
+  if (activeHeadlessChecks.has(slug) || activeGlbExports.has(slug) || activeSrtExports.has(slug) || activeHqRenders.has(slug) || activeTurntables.has(slug) || activeSheetRenders.has(slug) || activeZipExports.has(slug)) {
     return { status: 409, body: { ok: false, error: `Proyek "${slug}" sedang diproses — tunggu selesai sebelum menghapus.` } };
   }
   try {
@@ -2146,6 +2421,8 @@ async function startSidecarMode() {
   app.api('/api/calibration', () => jsonRes(handleGetCalibration()), 'GET');
   app.api('/api/calibration', (data) => jsonRes(handlePutCalibration(data)), 'PUT');
   app.api('/api/calibration/reset', () => jsonRes(handleResetCalibration()), 'POST');
+  app.api('/api/config/export', () => jsonRes(handleExportConfig()), 'GET');
+  app.api('/api/config/import', (data) => jsonRes(handleImportConfig(data)), 'POST');
   app.api('/api/update-check', async () => jsonRes(await handleUpdateCheck(false)), 'GET');
   app.api('/api/update-apply', async (data) => jsonRes(await handleUpdateApply(data)), 'POST');
   app.api('/api/projects/sync-runtime', (data) => jsonRes(handleSyncRuntime(data)), 'POST');
@@ -2158,6 +2435,9 @@ async function startSidecarMode() {
   app.api('/api/projects/render-turntable', async (data) => jsonRes(await handleRenderTurntable(data)), 'POST');
   app.api('/api/projects/render-sheet', async (data) => jsonRes(await handleRenderSheet(data)), 'POST');
   app.api('/api/projects/create-sample', async (data) => jsonRes(await handleCreateSampleDemo(data)), 'POST');
+  app.api('/api/projects/plan-get', (data) => jsonRes(handleGetProjectPlan(data)), 'POST');
+  app.api('/api/projects/plan', (data) => jsonRes(handlePutProjectPlan(data)), 'PUT');
+  app.api('/api/projects/export-zip', async (data) => jsonRes(await handleExportZip(data)), 'POST');
   app.api('/api/projects/chapters', (data) => jsonRes(handleGetProjectChapters(data)), 'POST');
   app.api('/api/projects/delete', (data) => jsonRes(handleDeleteProject(data)), 'POST');
   app.api('/api/projects/launch', (data) => jsonRes(handleLaunchProject(data)), 'POST');
@@ -2245,7 +2525,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.13.0',
+            version: PLUGIN_META.version || '0.14.0',
             port,
           },
         });
@@ -2357,6 +2637,12 @@ function startStandaloneHttp() {
       if (method === 'POST' && pathname === '/api/calibration/reset') {
         return sendJson(handleResetCalibration());
       }
+      if (method === 'GET' && pathname === '/api/config/export') {
+        return sendJson(handleExportConfig());
+      }
+      if (method === 'POST' && pathname === '/api/config/import') {
+        return sendJson(handleImportConfig(await readRequestJson(req)));
+      }
       if (method === 'GET' && pathname === '/api/update-check') {
         return sendJson(await handleUpdateCheck(u.searchParams.get('force') === '1'));
       }
@@ -2392,6 +2678,15 @@ function startStandaloneHttp() {
       }
       if (method === 'POST' && pathname === '/api/projects/create-sample') {
         return sendJson(await handleCreateSampleDemo(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/projects/plan-get') {
+        return sendJson(handleGetProjectPlan(await readRequestJson(req)));
+      }
+      if (method === 'PUT' && pathname === '/api/projects/plan') {
+        return sendJson(handlePutProjectPlan(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/projects/export-zip') {
+        return sendJson(await handleExportZip(await readRequestJson(req)));
       }
       if (method === 'POST' && pathname === '/api/projects/chapters') {
         return sendJson(handleGetProjectChapters(await readRequestJson(req)));
@@ -2430,7 +2725,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.13.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.14.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

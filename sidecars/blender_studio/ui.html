@@ -763,11 +763,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.13.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.14.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.13.0 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.14.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -803,7 +803,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.13.0 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.14.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -1064,7 +1064,10 @@
 <div class="footer-bar">
   <div class="footer-inner">
     <div class="code-line" id="settingsPathLabel">Pengaturan: —</div>
-    <div style="display:flex;gap:8px;align-items:center;">
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+      <input type="file" id="configImportFile" accept=".json,application/json" style="display:none;" />
+      <button class="btn btn-sm" id="btnExportConfig" type="button" title="Unduh backup pengaturan &amp; kalibrasi UI untuk pindah PC">Ekspor JSON</button>
+      <button class="btn btn-sm" id="btnImportConfig" type="button" title="Pulihkan pengaturan &amp; kalibrasi UI dari file backup JSON">Impor JSON</button>
       <button class="btn btn-sm" id="btnReset" type="button">Reset Default</button>
       <button class="btn btn-primary" id="btnSave" type="button">Simpan Pengaturan</button>
     </div>
@@ -1073,6 +1076,58 @@
 
 <!-- Toast -->
 <div class="toast" id="toast"></div>
+
+<!-- Visual Chapter & Timeline Editor Modal (Import 3D) -->
+<div class="lightbox" id="planModal">
+  <div class="lightbox-inner" style="width:min(680px, 94vw);max-height:90vh;overflow:auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+      <div>
+        <strong id="planModalTitle">Editor Bab &amp; Timeline</strong>
+        <div class="field-hint" id="planStepsSummary">—</div>
+      </div>
+      <button class="btn btn-sm" id="btnClosePlan" type="button">Tutup (ESC)</button>
+    </div>
+    <div class="form-grid" style="margin-top:4px;">
+      <div class="field field-full">
+        <div class="field-label"><span>Judul Demo</span></div>
+        <input type="text" class="text-input" id="planTitle" />
+      </div>
+      <div class="field">
+        <div class="field-label"><span>Gaya Animasi</span></div>
+        <select class="text-input" id="planAnim">
+          <option value="mixed">Campuran (Scale + Slide)</option>
+          <option value="scale">Scale Pop</option>
+          <option value="slide">Slide Exploded-View</option>
+        </select>
+      </div>
+      <div class="field">
+        <div class="field-label"><span>Arah Depan (Front Axis)</span></div>
+        <select class="text-input" id="planFront">
+          <option value="-Y">Depan -Y</option>
+          <option value="+Y">Depan +Y</option>
+          <option value="+X">Depan +X</option>
+          <option value="-X">Depan -X</option>
+        </select>
+      </div>
+    </div>
+    <div style="display:flex;flex-wrap:wrap;gap:14px;margin:4px 0;">
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+        <input type="checkbox" id="planWire" />
+        <span>Sertakan Inspeksi Wireframe</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+        <input type="checkbox" id="planInterior" />
+        <span>Mode Interior / Cutaway plafon</span>
+      </label>
+    </div>
+    <div style="font-size:12px;font-weight:600;color:var(--bd-fg-2);margin-top:4px;">Urutan Bab (Seret / Drag-and-Drop atau klik &uarr; / &darr;):</div>
+    <div id="planChaptersList" style="display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow:auto;padding-right:2px;"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;border-top:1px solid var(--bd-border);padding-top:10px;">
+      <button class="btn btn-sm" id="btnCancelPlan" type="button">Batal</button>
+      <button class="btn btn-primary" id="btnSavePlan" type="button">Simpan Perubahan Bab</button>
+    </div>
+  </div>
+</div>
 
 <!-- Preview Lightbox -->
 <div class="lightbox" id="lightbox">
@@ -1119,6 +1174,9 @@
     turntableSlugs: new Set(),
     turntableResults: new Map(),
     sheetSlugs: new Set(),
+    zipSlugs: new Set(),
+    zipResults: new Map(),
+    editingPlan: null,
     galleryQuery: '',
     galleryFilter: 'all',
     confirmUpdate: false,
@@ -1177,7 +1235,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.13.0');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.14.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1451,7 +1509,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.13.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.14.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -1459,6 +1517,7 @@
       if (p.srt_file) tags.push(`<span class="pill pill-ok">SRT</span>`);
       if (p.hq_render_file) tags.push(`<span class="pill pill-ok">Cycles HQ</span>`);
       if (p.turntable_size_mb != null) tags.push(`<span class="pill pill-ok">${p.turntable_size_mb} MB MP4</span>`);
+      if (p.zip_size_mb != null) tags.push(`<span class="pill pill-ok">${p.zip_size_mb} MB ZIP</span>`);
       if (p.dims_pass === true) tags.push(`<span class="pill pill-ok">DIM PASS</span>`);
 
       const confirming = state.confirmLaunchSlug === p.slug;
@@ -1493,6 +1552,8 @@
       const isTt = state.turntableSlugs.has(p.slug);
       const ttRes = state.turntableResults.get(p.slug);
       const isSheet = state.sheetSlugs.has(p.slug);
+      const isZip = state.zipSlugs.has(p.slug);
+      const zipRes = state.zipResults.get(p.slug);
       const checkBox = checkRes ? `
         <div class="check-result ${checkRes.passed ? 'pass' : 'fail'}">
           ${checkRes.passed
@@ -1528,6 +1589,13 @@
             : `Turntable MP4 gagal: ${escapeHtml(ttRes.error || 'Error')}`}
         </div>
       ` : '';
+      const zipBox = zipRes ? `
+        <div class="check-result ${zipRes.exported ? 'pass' : 'fail'}">
+          ${zipRes.exported
+            ? `ZIP Portabel Siap Kirim (${zipRes.zip_size_mb} MB · ${zipRes.duration_s} dtk)<br/>${escapeHtml(zipRes.zip_file)}`
+            : `Export ZIP gagal: ${escapeHtml(zipRes.error || 'Error')}`}
+        </div>
+      ` : '';
       const galleryBtn = (p.extra_renders && p.extra_renders.length > 1)
         ? `<button type="button" class="btn btn-sm" data-gallery="${escapeHtml(p.slug)}">Galeri (${p.extra_renders.length})</button>`
         : '';
@@ -1536,6 +1604,9 @@
         : '';
       const playMp4Btn = p.turntable_file
         ? `<button type="button" class="btn btn-sm" data-play-mp4="${escapeHtml(p.slug)}">Putar MP4</button>`
+        : '';
+      const editPlanBtn = p.imported
+        ? `<button type="button" class="btn btn-sm" data-edit-plan="${escapeHtml(p.slug)}">Edit Bab</button>`
         : '';
       const syncOneBtn = p.core_outdated
         ? `<button type="button" class="btn btn-sm" data-sync-one="${escapeHtml(p.slug)}">Update Engine</button>`
@@ -1557,6 +1628,7 @@
             ${srtBox}
             ${hqBox}
             ${ttBox}
+            ${zipBox}
             ${confirmBox}
             ${confirmDelBox}
             <div class="project-actions">
@@ -1569,6 +1641,8 @@
               <button type="button" class="btn btn-sm" data-turntable="${escapeHtml(p.slug)}" ${(isTt || !p.blend_file) ? 'disabled' : ''}>${isTt ? 'Merender MP4…' : 'Turntable MP4'}</button>
               ${playMp4Btn}
               <button type="button" class="btn btn-sm" data-render-sheet="${escapeHtml(p.slug)}" ${(isSheet || !p.blend_file) ? 'disabled' : ''}>${isSheet ? 'Memperbarui…' : 'Update Thumbnail'}</button>
+              ${editPlanBtn}
+              <button type="button" class="btn btn-sm" data-export-zip="${escapeHtml(p.slug)}" ${isZip ? 'disabled' : ''}>${isZip ? 'Mengemas ZIP…' : 'Export ZIP'}</button>
               ${syncOneBtn}
               ${galleryBtn}
               <button type="button" class="btn btn-sm" data-calibrate="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Kalibrasi UI</button>
@@ -1774,6 +1848,32 @@
           showToast(err.message, 'err');
         } finally {
           state.sheetSlugs.delete(slug);
+          renderProjects();
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-edit-plan]').forEach((btn) => {
+      btn.addEventListener('click', () => openPlanEditor(btn.dataset.editPlan));
+    });
+
+    list.querySelectorAll('[data-export-zip]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.exportZip;
+        if (state.zipSlugs.has(slug)) return;
+        state.zipSlugs.add(slug);
+        renderProjects();
+        showToast('Mengemas paket portabel "' + slug + '" ke ZIP…');
+        try {
+          const res = await api('/api/projects/export-zip', 'POST', { project: slug });
+          state.zipResults.set(slug, res);
+          if (Array.isArray(res.projects)) state.overview.projects = res.projects;
+          showToast(`ZIP portabel siap kirim (${res.zip_size_mb} MB)!`);
+        } catch (err) {
+          state.zipResults.set(slug, { exported: false, error: err.message });
+          showToast(err.message, 'err');
+        } finally {
+          state.zipSlugs.delete(slug);
           renderProjects();
         }
       });
@@ -2040,8 +2140,179 @@
   document.getElementById('lightbox').addEventListener('click', (e) => {
     if (e.target.id === 'lightbox') closeLightbox();
   });
+  const closePlanModal = () => {
+    state.editingPlan = null;
+    document.getElementById('planModal').classList.remove('open');
+  };
+
+  function updatePlanSummary() {
+    const ep = state.editingPlan;
+    if (!ep) return;
+    const p = ep.plan;
+    const buildSteps = p.chapters.reduce((a, c) => a + (c.groups?.length || 0), 0);
+    const matCount = (p.material_groups && p.material_groups.length) ? p.material_groups.length : 1;
+    const wire = document.getElementById('planWire').checked ? 1 : 0;
+    const total = 2 + buildSteps + (p.hero_mesh ? 1 : 0) + wire + matCount + 2;
+    document.getElementById('planStepsSummary').textContent = `${p.chapters.length} Bab konstruksi · ${p.object_count || 0} objek · Total ${total} langkah`;
+  }
+
+  function renderPlanChapters() {
+    const ep = state.editingPlan;
+    if (!ep) return;
+    const container = document.getElementById('planChaptersList');
+    const chaps = ep.plan.chapters || [];
+    let dragFrom = -1;
+    container.innerHTML = chaps.map((ch, idx) => {
+      const objCnt = (ch.groups || []).reduce((a, g) => a + g.length, 0);
+      return `
+        <div class="plan-chap-row" draggable="true" data-cidx="${idx}" style="display:flex;align-items:center;gap:6px;padding:7px 9px;border-radius:var(--r-sm);background:var(--bd-bg);border:1px solid var(--bd-card-border);cursor:grab;">
+          <span style="font-family:var(--bd-mono);font-size:11px;color:var(--bd-fg-muted);min-width:22px;">#${idx + 1}</span>
+          <input type="text" class="text-input" data-ctitle="${idx}" value="${escapeHtml(ch.title || '')}" style="flex:1;padding:4px 8px;font-size:12px;" />
+          <span class="pill">${(ch.groups || []).length} langkah · ${objCnt} obj</span>
+          <button type="button" class="btn btn-sm" data-cmove="${idx}:-1" ${idx === 0 ? 'disabled' : ''} title="Naikkan">&uarr;</button>
+          <button type="button" class="btn btn-sm" data-cmove="${idx}:1" ${idx === chaps.length - 1 ? 'disabled' : ''} title="Turunkan">&darr;</button>
+        </div>
+      `;
+    }).join('');
+
+    container.querySelectorAll('[data-ctitle]').forEach((inp) => {
+      inp.addEventListener('input', () => {
+        const i = Number(inp.dataset.ctitle);
+        if (chaps[i]) chaps[i].title = inp.value;
+      });
+    });
+    container.querySelectorAll('[data-cmove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [iStr, dStr] = btn.dataset.cmove.split(':');
+        const i = Number(iStr);
+        const j = i + Number(dStr);
+        if (j < 0 || j >= chaps.length) return;
+        const [item] = chaps.splice(i, 1);
+        chaps.splice(j, 0, item);
+        renderPlanChapters();
+      });
+    });
+    container.querySelectorAll('.plan-chap-row').forEach((row) => {
+      row.addEventListener('dragstart', () => { dragFrom = Number(row.dataset.cidx); row.style.opacity = '0.5'; });
+      row.addEventListener('dragend', () => { row.style.opacity = '1'; dragFrom = -1; });
+      row.addEventListener('dragover', (e) => { e.preventDefault(); });
+      row.addEventListener('drop', (e) => {
+        e.preventDefault();
+        const to = Number(row.dataset.cidx);
+        if (dragFrom >= 0 && to >= 0 && dragFrom !== to) {
+          const [item] = chaps.splice(dragFrom, 1);
+          chaps.splice(to, 0, item);
+          renderPlanChapters();
+        }
+      });
+    });
+    updatePlanSummary();
+  }
+
+  async function openPlanEditor(slug) {
+    try {
+      const res = await api('/api/projects/plan-get', 'POST', { project: slug });
+      state.editingPlan = { slug, plan: structuredClone(res.plan) };
+      document.getElementById('planModalTitle').textContent = 'Editor Bab & Timeline — ' + slug;
+      document.getElementById('planTitle').value = res.plan.title || slug;
+      document.getElementById('planAnim').value = res.plan.anim || 'mixed';
+      document.getElementById('planFront').value = res.plan.front_axis || '-Y';
+      document.getElementById('planWire').checked = Boolean(res.plan.include_wireframe);
+      document.getElementById('planInterior').checked = Boolean(res.plan.interior_mode);
+      renderPlanChapters();
+      document.getElementById('planModal').classList.add('open');
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  }
+
+  document.getElementById('btnClosePlan').addEventListener('click', closePlanModal);
+  document.getElementById('btnCancelPlan').addEventListener('click', closePlanModal);
+  document.getElementById('planModal').addEventListener('click', (e) => {
+    if (e.target.id === 'planModal') closePlanModal();
+  });
+  document.getElementById('planWire').addEventListener('change', updatePlanSummary);
+  document.getElementById('btnSavePlan').addEventListener('click', async () => {
+    const ep = state.editingPlan;
+    if (!ep) return;
+    const btn = document.getElementById('btnSavePlan');
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan…';
+    try {
+      const res = await api('/api/projects/plan', 'PUT', {
+        project: ep.slug,
+        title: document.getElementById('planTitle').value.trim(),
+        anim: document.getElementById('planAnim').value,
+        front_axis: document.getElementById('planFront').value,
+        include_wireframe: document.getElementById('planWire').checked,
+        interior_mode: document.getElementById('planInterior').checked,
+        chapters: ep.plan.chapters,
+      });
+      state.overview.projects = res.projects;
+      renderProjects();
+      closePlanModal();
+      showToast(`Urutan Bab "${ep.slug}" tersimpan (${res.total_steps} langkah)!`);
+    } catch (err) {
+      showToast(err.message, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Simpan Perubahan Bab';
+    }
+  });
+
+  document.getElementById('btnExportConfig').addEventListener('click', async () => {
+    try {
+      if (state.dirty) await saveDraft(false);
+      const res = await api('/api/config/export', 'GET');
+      const jsonText = JSON.stringify(res.bundle, null, 2) + '\n';
+      const blob = new Blob([jsonText], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.14.0'}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast('Backup pengaturan & kalibrasi JSON diunduh!');
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  });
+
+  document.getElementById('btnImportConfig').addEventListener('click', () => {
+    const inp = document.getElementById('configImportFile');
+    inp.value = '';
+    inp.click();
+  });
+
+  document.getElementById('configImportFile').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await api('/api/config/import', 'POST', parsed);
+      state.overview.settings = res.settings;
+      state.overview.resolved_output_dir = res.resolved_output_dir;
+      state.overview.blender = res.blender;
+      state.overview.projects = res.projects;
+      state.draft = structuredClone(res.settings);
+      setDirty(false);
+      renderAllSettings();
+      renderProjects();
+      await loadCalibration();
+      showToast('Pengaturan & kalibrasi UI berhasil dipulihkan dari JSON!');
+    } catch (err) {
+      showToast('Impor JSON gagal: ' + err.message, 'err');
+    }
+  });
+
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeLightbox();
+    if (e.key === 'Escape') {
+      closeLightbox();
+      closePlanModal();
+    }
   });
 
   async function checkUpdates() {

@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.13.0 — Universal 3D Importer + Live Broadcast Timer HUD + SURFACE/FONT Calibration + Monotonic Chapters:
+Versi: 0.14.0 — Visual Chapter Editor + Portable ZIP + Universal 3D Importer + Live Broadcast Timer HUD:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.13.0"
+CORE_VERSION = "0.14.0"
 
 _I18N = {
     "id": {

@@ -2,6 +2,17 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.14.0] — 2026-12-30
+
+### Added
+- **Editor Visual Bab & Timeline (`Edit Bab` — `POST /api/projects/plan-get`, `PUT /api/projects/plan`):** ubah judul demo, gaya animasi (`mixed`/`scale`/`slide`), arah depan, wireframe, interior cutaway, serta **geser urutan Bab via drag-and-drop atau tombol `↑`/`↓` & rename nama Bab** langsung di Galeri Studio — otomatis menyinkronkan `import_plan.json` dan `total_steps`/`demo_title` di `model_demo.py` tanpa re-import!
+- **1-Klik `Export ZIP Portabel` (`POST /api/projects/export-zip`):** kemas seluruh folder demo siap kirim antar-PC (`exports/<slug>_portable.zip`) memakai `Compress-Archive` bawaan Windows (0 dependensi, otomatis mengecualikan `__pycache__` & file temp), lengkap dengan badge ukuran `.zip`.
+- **1-Klik Backup / Restore Pengaturan JSON (`GET /api/config/export`, `POST /api/config/import`):** tombol **`Ekspor JSON`** & **`Impor JSON`** di footer Studio untuk memindahkan `settings` + `ui_calibration` global antar-PC dengan aman (path lokal PC dibersihkan saat ekspor & disanitasi penuh saat impor).
+- **CI Inline JS, DOM-ID & Sidecar Route Parity Audit (`ci.yml`):** GitHub Actions kini otomatis memeriksa sintaks seluruh inline `<script>` di `ui.html`, memverifikasi 100% keberadaan DOM ID, & memverifikasi paritas rute antara `startSidecarMode()` vs `startStandaloneHttp()`.
+
+### Fixed
+- **Sinkronisasi Otomatis `total_steps` & `.gitattributes`:** `model_demo.py` hasil import kini membaca `total_steps` & `demo_title` langsung dari `PLAN` saat runtime, dan `.gitattributes` menambahkan aturan `*.yml`/`*.yaml` (`eol=lf`) agar commit bebas peringatan CRLF.
+
 ## [0.13.0] — 2026-12-30
 
 ### Added
