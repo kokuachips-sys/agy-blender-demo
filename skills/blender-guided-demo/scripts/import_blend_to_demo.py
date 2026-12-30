@@ -954,7 +954,7 @@ def _generate_demo_script(plan):
     title_lit = json.dumps(plan.get("title", "Demo Model .blend"), ensure_ascii=False)
     header = (
         f'"""\n'
-        f'model_demo.py — Demo modeling 3D terpandu otomatis dari file .blend pengguna (agy-blender-demo v0.10.0).\n'
+        f'model_demo.py — Demo modeling 3D terpandu otomatis dari file .blend pengguna (agy-blender-demo v0.11.0).\n'
         f'100% portabel: memuat geometri, tekstur packed, Armature/pose, UV, modifier & material asli (DATA/OBJECT).\n'
         f'"""\n'
         f'demo_title = {title_lit}\n'
@@ -987,7 +987,7 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             script_dir=SCRIPT_DIR,
             default_speed=1.45,
             front_axis=PLAN.get("front_axis", "-Y"),
-            language=PLAN.get("language"),
+            language=(None if core.load_plugin_settings().get("language") else PLAN.get("language")),
         )
         self.col = core.ensure_collection("Model_Utama")
         self.studio_col = core.ensure_collection("Studio")

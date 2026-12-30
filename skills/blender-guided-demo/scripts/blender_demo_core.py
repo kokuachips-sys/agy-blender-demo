@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.10.0 — Universal .blend Importer + Edge-Case Hardening + Ultra-Detail Engine + i18n (ID/EN):
+Versi: 0.11.0 — Monotonic YouTube Chapters + Universal .blend Importer + Edge-Case Hardening + Ultra-Detail Engine:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.10.0"
+CORE_VERSION = "0.11.0"
 
 _I18N = {
     "id": {
@@ -2836,16 +2836,18 @@ class DemoDirector:
             fh.write("\n".join(srt_blocks))
 
         chap_lines = ["00:00 Intro"]
-        seen_ts = {"00:00"}
+        last_sec = 0
         chap_word = "Chapter" if self.lang == "en" else "Bab"
         for ch in self._chapter_entries:
-            ts = _fmt_yt_time(ch["start"])
-            if ts in seen_ts and ch["idx"] == 1:
-                # Hindari dua timestamp 00:00 bertumpuk (syarat wajib YouTube Chapters!)
+            raw_sec = max(0, int(round(float(ch["start"]))))
+            if ch["idx"] == 1 and raw_sec == 0:
                 chap_lines[0] = f"00:00 {chap_word} {ch['idx']}: {ch['title']}"
+                last_sec = 0
                 continue
-            seen_ts.add(ts)
-            chap_lines.append(f"{ts} {chap_word} {ch['idx']}: {ch['title']}")
+            # YouTube Chapters mewajibkan timestamp naik ketat (strictly monotonic, nol duplikat detik!)
+            sec = max(last_sec + 1, raw_sec)
+            last_sec = sec
+            chap_lines.append(f"{_fmt_yt_time(sec)} {chap_word} {ch['idx']}: {ch['title']}")
 
         with open(chap_path, "w", encoding="utf-8") as fh:
             fh.write("\n".join(chap_lines) + "\n")

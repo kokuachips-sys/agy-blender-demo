@@ -2,6 +2,20 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.11.0] — 2026-12-30
+
+### Added
+- **1-Klik Render Video Turntable 360° MP4 Headless (`render_turntable.py` + `POST /api/projects/render-turntable`):** memakai encoder **FFmpeg H.264 bawaan Blender 4.x/5.x** (nol dependensi eksternal) dengan rotasi pivot linear bebas gimbal-lock & loop 360° mulus (`exports/<slug>_turntable.mp4`), lengkap dengan badge ukuran `.mp4` & tombol **`Turntable MP4`** di Galeri Studio.
+- **Auto-GPU Cycles di `render_hq.py` (`--device=auto`):** otomatis mendeteksi GPU compute (`OPTIX`/`CUDA`/`HIP`/`ONEAPI`/`METAL`) pada PC ber-GPU modern dan fallback aman ke CPU di GPU lama, serta menghormati objek `_demo_cutaway` & auto-clip kamera.
+- **Manajemen Galeri Studio Lanjutan (`POST /api/projects/chapters` & `POST /api/projects/delete`):** tombol **`Salin Chapters`** 1-klik ke clipboard (siap tempel deskripsi YouTube) dan tombol **`Hapus`** dengan konfirmasi 2-langkah, proteksi path-guard, serta pencegahan hapus saat proses aktif berjalan.
+- **Perluasan GitHub Actions CI (`ci.yml`):** smoke test & uji proteksi path-traversal untuk semua endpoint baru `v0.11.0`.
+
+### Fixed
+- **Self-Updater Zero-Drop & Windows Folder-Lock Safe (`install.ps1 -SkipStudioRestart` + `handleUpdateApply`):** `install.ps1` kini menghentikan server standalone *sebelum* menyalin file (dengan fallback timpa in-place bila folder terkunci oleh proses aktif), dan server standalone mengirim HTTP `200 OK` ke browser terlebih dahulu sebelum restart background terpisah.
+- **Export GLB (`export_glb.py`) Utuh untuk Interior & Rig:** memulihkan sementara objek `_demo_cutaway` (plafon/atap interior) sebelum ekspor dan mendukung penuh `MESH`/`CURVE`/`SURFACE`/`FONT`/`ARMATURE` agar model `.glb` lengkap 100%.
+- **Strict Monotonic YouTube Chapters (`blender_demo_core.py`):** mencegah timestamp bab kembar saat kecepatan pemutaran tinggi (`2.0×–3.0×`), memenuhi syarat ketat YouTube Chapters.
+- **Cache Pratinjau & Sinkronisasi Bahasa SRT (`ui.html` + `import_blend_to_demo.py` + `main.mjs`):** `state.previewCache` otomatis dibersihkan saat **Segarkan** atau **Re-import overwrite**, proyek impor kini mengikuti perubahan bahasa Studio (`--lang`) saat **Export SRT**, dan seluruh versi fallback lama dibersihkan ke `v0.11.0`.
+
 ## [0.10.0] — 2026-12-30
 
 ### Added & Hardened (Universal `.blend` Importer — 10 Edge-Case Protections)

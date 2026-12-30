@@ -9,7 +9,8 @@
 param(
     [switch]$KeepLegacySkill,
     [switch]$ResetSettings,
-    [switch]$WithDesktopAndAutoStart
+    [switch]$WithDesktopAndAutoStart,
+    [switch]$SkipStudioRestart
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,7 +27,21 @@ Write-Host "Tujuan : $PluginDest"
 
 New-Item -ItemType Directory -Force -Path $PluginDest | Out-Null
 
-# Bersihkan isi lama di tujuan secara terkontrol agar file usang tidak tertinggal
+# Jika bukan -SkipStudioRestart, hentikan server standalone SEBELUM menyalin file agar bebas Windows folder lock!
+$StudioWasRunning = $false
+if (-not $SkipStudioRestart) {
+    $runningStudio = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like "*blender_studio*main.mjs*" -and $_.CommandLine -like "*--standalone*" -and $_.CommandLine -notlike "*--port=*" })
+    if ($runningStudio.Count -gt 0) {
+        $StudioWasRunning = $true
+        foreach ($p in $runningStudio) {
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 350
+    }
+}
+
+# Bersihkan isi lama di tujuan secara terkontrol agar file usang tidak tertinggal (aman bila folder sedang dipakai proses)
 $CopyFiles = @(
     "plugin.json",
     "settings.default.json",
@@ -47,10 +62,18 @@ foreach ($dirName in $CopyDirs) {
     $srcDir = Join-Path $RepoRoot $dirName
     $dstDir = Join-Path $PluginDest $dirName
     if (Test-Path $dstDir) {
-        Remove-Item -Path $dstDir -Recurse -Force
+        try {
+            Remove-Item -Path $dstDir -Recurse -Force -ErrorAction Stop
+        } catch {
+            # Jika folder terkunci (misal saat self-update -SkipStudioRestart), timpa file di tempat dengan aman
+        }
     }
     if (Test-Path $srcDir) {
-        Copy-Item -Path $srcDir -Destination $dstDir -Recurse -Force
+        if (Test-Path $dstDir) {
+            Copy-Item -Path (Join-Path $srcDir "*") -Destination $dstDir -Recurse -Force
+        } else {
+            Copy-Item -Path $srcDir -Destination $dstDir -Recurse -Force
+        }
     }
 }
 
@@ -88,14 +111,8 @@ if ($WithDesktopAndAutoStart) {
     if ((Test-Path -LiteralPath $IconsIco) -and (Test-Path -LiteralPath $NewIco)) {
         Copy-Item -LiteralPath $NewIco -Destination $IconsIco -Force
     }
-    # Smart auto-restart jika Blender Demo Studio standalone sedang aktif di background
-    $runningStudio = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -like "*blender_studio*main.mjs*" -and $_.CommandLine -like "*--standalone*" -and $_.CommandLine -notlike "*--port=*" })
-    if ($runningStudio.Count -gt 0) {
-        foreach ($p in $runningStudio) {
-            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
-        }
-        Start-Sleep -Milliseconds 300
+    # Smart auto-restart jika Blender Demo Studio standalone sebelumnya sedang aktif di background
+    if ((-not $SkipStudioRestart) -and $StudioWasRunning) {
         $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
         $nodeExe = if ($nodeCmd) { $nodeCmd.Source } else { "C:\Program Files\nodejs\node.exe" }
         $studioJs = Join-Path $PluginDest "sidecars\blender_studio\main.mjs"

@@ -169,7 +169,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.10.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.11.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -562,8 +562,19 @@ function scanProjects(outputDir) {
     const hasChapters = existsSync(path.join(pDir, chaptersRel));
     const hqRel = 'renders/hero_cycles_hq.png';
     const hasHqRender = existsSync(path.join(pDir, hqRel));
+    let turntableFile = null;
+    let turntableSizeMb = null;
+    const ttRel = `exports/${slug}_turntable.mp4`;
+    const ttFull = path.join(pDir, ttRel);
+    if (existsSync(ttFull)) {
+      try {
+        const st = statSync(ttFull);
+        turntableFile = ttRel;
+        turntableSizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
+      } catch {}
+    }
     const isImported = existsSync(path.join(pDir, 'import_plan.json'));
-    const currentPluginVer = String(PLUGIN_META.version || '0.10.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.11.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -592,6 +603,8 @@ function scanProjects(outputDir) {
       srt_file: hasSrt ? srtRel : null,
       chapters_file: hasChapters ? chaptersRel : null,
       hq_render_file: hasHqRender ? hqRel : null,
+      turntable_file: turntableFile,
+      turntable_size_mb: turntableSizeMb,
       dims_pass: dimsPass,
       dims_count: dimsCount,
       preview_file: previewFile,
@@ -618,7 +631,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.10.0',
+      version: PLUGIN_META.version || '0.11.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1001,7 +1014,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.9.1').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.11.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1181,7 +1194,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.9.1'),
+      plugin_version: String(PLUGIN_META.version || '0.11.0'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1216,7 +1229,7 @@ async function handleExportSrt(data) {
   if (settings.gpu_backend === 'opengl') {
     args.push('--gpu-backend', 'opengl');
   }
-  args.push('--python', checkScript, '--', pDir, '--export-srt');
+  args.push('--python', checkScript, '--', pDir, '--export-srt', `--lang=${settings.language || 'id'}`);
 
   activeSrtExports.add(slug);
   const startedAt = Date.now();
@@ -1254,7 +1267,7 @@ async function handleExportSrt(data) {
           ok: false,
           exported: false,
           duration_s: durationS,
-          error: 'Gagal membuat subtitle SRT (pastikan core proyek sudah v0.8.0 — klik Update Engine bila perlu).',
+          error: 'Gagal membuat subtitle SRT (pastikan core proyek sudah v0.8.0+ — klik Update Engine bila perlu).',
         },
       };
     }
@@ -1312,13 +1325,14 @@ async function handleRenderHq(data) {
 
   const samples = Math.min(256, Math.max(8, parseInt(data?.samples, 10) || 48));
   const resStr = typeof data?.res === 'string' && /^\d{3,4}x\d{3,4}$/i.test(data.res.trim()) ? data.res.trim() : '1920x1080';
+  const devicePref = ['auto', 'cpu', 'gpu'].includes(String(data?.device || '').toLowerCase()) ? String(data.device).toLowerCase() : 'auto';
   const relOut = 'renders/hero_cycles_hq.png';
   const outPng = path.join(pDir, 'renders', 'hero_cycles_hq.png');
   const args = ['--background', '--factory-startup'];
   if (settings.gpu_backend === 'opengl') {
     args.push('--gpu-backend', 'opengl');
   }
-  args.push('--python', renderScript, '--', blendPath, outPng, `--samples=${samples}`, `--res=${resStr}`);
+  args.push('--python', renderScript, '--', blendPath, outPng, `--samples=${samples}`, `--res=${resStr}`, `--device=${devicePref}`);
 
   activeHqRenders.add(slug);
   const startedAt = Date.now();
@@ -1355,6 +1369,7 @@ async function handleRenderHq(data) {
     const st = statSync(outPng);
     const sizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
     const engM = okLine.match(/engine=([A-Z_]+)/);
+    const devM = okLine.match(/device=([^\s|]+)/);
     return {
       status: 200,
       body: {
@@ -1366,11 +1381,171 @@ async function handleRenderHq(data) {
         samples,
         res: resStr,
         engine: engM ? engM[1] : 'CYCLES',
+        device: devM ? devM[1] : 'CPU',
         duration_s: durationS,
       },
     };
   } finally {
     activeHqRenders.delete(slug);
+  }
+}
+
+const activeTurntables = new Set();
+
+async function handleRenderTurntable(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const slug = String(data.project).trim();
+  if (activeTurntables.has(slug)) {
+    return { status: 409, body: { ok: false, error: `Render video Turntable MP4 untuk "${slug}" sedang berjalan.` } };
+  }
+
+  const primaryBlend = findPrimaryBlendFile(pDir);
+  const blendPath = primaryBlend ? path.join(pDir, primaryBlend) : null;
+  if (!blendPath) {
+    return { status: 404, body: { ok: false, error: 'File .blend belum tersedia. Jalankan Cek Headless terlebih dahulu.' } };
+  }
+
+  const blender = detectBlender(settings.blender_exe, false);
+  if (!blender.found || !blender.exe) {
+    return { status: 400, body: { ok: false, error: 'Blender tidak ditemukan.' } };
+  }
+  const ttScript = path.join(PLUGIN_ROOT, 'skills', 'blender-guided-demo', 'scripts', 'render_turntable.py');
+  if (!existsSync(ttScript)) {
+    return { status: 500, body: { ok: false, error: 'Script render_turntable.py tidak ditemukan di plugin.' } };
+  }
+
+  const frames = Math.min(240, Math.max(24, parseInt(data?.frames, 10) || 72));
+  const fps = Math.min(60, Math.max(12, parseInt(data?.fps, 10) || 24));
+  const samples = Math.min(64, Math.max(4, parseInt(data?.samples, 10) || 16));
+  const resStr = typeof data?.res === 'string' && /^\d{3,4}x\d{3,4}$/i.test(data.res.trim()) ? data.res.trim() : '1280x720';
+  const relOut = `exports/${slug}_turntable.mp4`;
+  const outMp4 = path.join(pDir, 'exports', `${slug}_turntable.mp4`);
+
+  const args = ['--background', '--factory-startup'];
+  if (settings.gpu_backend === 'opengl') {
+    args.push('--gpu-backend', 'opengl');
+  }
+  args.push(
+    '--python', ttScript,
+    '--',
+    blendPath, outMp4,
+    `--frames=${frames}`,
+    `--fps=${fps}`,
+    `--res=${resStr}`,
+    `--samples=${samples}`,
+  );
+
+  activeTurntables.add(slug);
+  const startedAt = Date.now();
+  try {
+    const runResult = await new Promise((resolve) => {
+      execFile(
+        blender.exe,
+        args,
+        {
+          cwd: pDir,
+          timeout: 600000,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        },
+        (error, stdout, stderr) => {
+          resolve({
+            exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+            stdout: String(stdout || ''),
+            stderr: String(stderr || ''),
+          });
+        },
+      );
+    });
+
+    const durationS = Math.round(((Date.now() - startedAt) / 1000) * 10) / 10;
+    const combined = `${runResult.stdout}\n${runResult.stderr}`;
+    const okLine = combined.split(/\r?\n/).find((l) => l.includes('[TURNTABLE] OK')) || '';
+    const ok = runResult.exitCode === 0 && Boolean(okLine) && existsSync(outMp4);
+    if (!ok) {
+      const failLine = combined.split(/\r?\n/).find((l) => l.includes('[TURNTABLE] FAILED')) || `Exit code ${runResult.exitCode}`;
+      return { status: 500, body: { ok: false, rendered: false, duration_s: durationS, error: failLine.trim() } };
+    }
+
+    const st = statSync(outMp4);
+    const sizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        project: slug,
+        rendered: true,
+        mp4_file: relOut,
+        mp4_path: outMp4,
+        mp4_size_mb: sizeMb,
+        frames,
+        fps,
+        res: resStr,
+        duration_s: durationS,
+      },
+    };
+  } finally {
+    activeTurntables.delete(slug);
+  }
+}
+
+function handleGetProjectChapters(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const slug = String(data.project).trim();
+  const chapRel = `exports/${slug}_chapters.txt`;
+  const chapPath = path.join(pDir, chapRel);
+  if (!existsSync(chapPath)) {
+    return { status: 404, body: { ok: false, error: 'File chapters belum tersedia — klik Export SRT terlebih dahulu.' } };
+  }
+  const content = readFileSync(chapPath, 'utf8');
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      project: slug,
+      chapters_file: chapRel,
+      content,
+    },
+  };
+}
+
+function handleDeleteProject(data) {
+  if (data?.confirm !== true) {
+    return { status: 400, body: { ok: false, error: 'Konfirmasi hapus (confirm: true) diperlukan.' } };
+  }
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid atau tidak ditemukan.' } };
+  }
+  const slug = String(data.project).trim();
+  if (activeHeadlessChecks.has(slug) || activeGlbExports.has(slug) || activeSrtExports.has(slug) || activeHqRenders.has(slug) || activeTurntables.has(slug)) {
+    return { status: 409, body: { ok: false, error: `Proyek "${slug}" sedang diproses — tunggu selesai sebelum menghapus.` } };
+  }
+  try {
+    rmSync(pDir, { recursive: true, force: true });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        deleted: true,
+        project: slug,
+        projects: scanProjects(outDir),
+      },
+    };
+  } catch (err) {
+    return { status: 500, body: { ok: false, error: `Gagal menghapus proyek: ${String(err?.message || err)}` } };
   }
 }
 
@@ -1447,14 +1622,30 @@ async function handleUpdateApply(data) {
       return { status: 500, body: { ok: false, error: 'Validasi paket gagal — plugin.json atau install.ps1 tidak valid.' } };
     }
 
+    // Gunakan -SkipStudioRestart agar respons HTTP 200 terkirim dulu ke browser sebelum server standalone restart!
     await new Promise((resolve, reject) => {
       execFile(
         'powershell.exe',
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', installPs1],
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', installPs1, '-SkipStudioRestart'],
         { cwd: pkgDir, timeout: 60000, windowsHide: true },
         (err) => (err ? reject(err) : resolve()),
       );
     });
+
+    if (standaloneServerActive) {
+      const installedMain = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'agy-blender-demo', 'sidecars', 'blender_studio', 'main.mjs');
+      const nodeEsc = process.execPath.replace(/'/g, "''");
+      const mainEsc = installedMain.replace(/'/g, "''");
+      const restartCmd = `Start-Sleep -Milliseconds 650; Stop-Process -Id ${process.pid} -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 350; Start-Process -FilePath '${nodeEsc}' -ArgumentList '"${mainEsc}" --standalone' -WindowStyle Hidden`;
+      try {
+        const helper = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', restartCmd], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        helper.unref();
+      } catch {}
+    }
 
     updateCache = { checkedAt: 0, data: null };
     return {
@@ -1464,7 +1655,7 @@ async function handleUpdateApply(data) {
         updated: true,
         from_version: info.current_version,
         to_version: info.latest_version,
-        message: `Berhasil diperbarui ke v${info.latest_version}! Muat ulang halaman untuk memakai tampilan terbaru.`,
+        message: `Berhasil diperbarui ke v${info.latest_version}! Memuat ulang Studio otomatis…`,
       },
     };
   } catch (err) {
@@ -1695,6 +1886,8 @@ function loadHTML() {
 // ---------------------------------------------------------------------------
 // Dual-Mode Bootstrap: Antigravity SidecarApp OR Standalone Local HTTP Server
 // ---------------------------------------------------------------------------
+let standaloneServerActive = false;
+
 const cliArgs = process.argv.slice(2);
 const forceStandalone = cliArgs.includes('--standalone') || process.env.AGY_BLENDER_STUDIO_STANDALONE === '1';
 const openBrowser = cliArgs.includes('--open');
@@ -1736,6 +1929,9 @@ async function startSidecarMode() {
   app.api('/api/projects/export-glb', async (data) => jsonRes(await handleExportGlb(data)), 'POST');
   app.api('/api/projects/export-srt', async (data) => jsonRes(await handleExportSrt(data)), 'POST');
   app.api('/api/projects/render-hq', async (data) => jsonRes(await handleRenderHq(data)), 'POST');
+  app.api('/api/projects/render-turntable', async (data) => jsonRes(await handleRenderTurntable(data)), 'POST');
+  app.api('/api/projects/chapters', (data) => jsonRes(handleGetProjectChapters(data)), 'POST');
+  app.api('/api/projects/delete', (data) => jsonRes(handleDeleteProject(data)), 'POST');
   app.api('/api/projects/launch', (data) => jsonRes(handleLaunchProject(data)), 'POST');
   app.api('/api/projects/open-folder', (data) => jsonRes(handleOpenFolder(data)), 'POST');
 
@@ -1808,7 +2004,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.10.0',
+            version: PLUGIN_META.version || '0.11.0',
             port,
           },
         });
@@ -1909,6 +2105,15 @@ function startStandaloneHttp() {
       if (method === 'POST' && pathname === '/api/projects/render-hq') {
         return sendJson(await handleRenderHq(await readRequestJson(req)));
       }
+      if (method === 'POST' && pathname === '/api/projects/render-turntable') {
+        return sendJson(await handleRenderTurntable(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/projects/chapters') {
+        return sendJson(handleGetProjectChapters(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/projects/delete') {
+        return sendJson(handleDeleteProject(await readRequestJson(req)));
+      }
       if (method === 'POST' && pathname === '/api/projects/launch') {
         return sendJson(handleLaunchProject(await readRequestJson(req)));
       }
@@ -1937,9 +2142,10 @@ function startStandaloneHttp() {
   });
 
   server.listen(port, host, () => {
+    standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.10.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.11.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

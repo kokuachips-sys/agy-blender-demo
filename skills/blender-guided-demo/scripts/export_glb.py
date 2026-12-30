@@ -1,7 +1,9 @@
 """
-export_glb.py — Exporter glTF 2.0 (.glb) headless yang bersih untuk proyek agy-blender-demo.
+export_glb.py — Exporter glTF 2.0 (.glb) headless yang bersih untuk proyek agy-blender-demo (v0.11.0).
 Otomatis menyaring koleksi Studio (lantai/lampu/kamera) serta objek helper Cutter_* tersembunyi,
-menerapkan modifier, dan mengekspor .glb Y-up siap pakai untuk Three.js, Bevy/Rust, Unity, atau Godot.
+memulihkan sementara objek Interior Cutaway (_demo_cutaway) agar model ruangan tetap utuh,
+mendukung MESH/CURVE/SURFACE/FONT/ARMATURE/EMPTY, menerapkan modifier, dan mengekspor .glb Y-up
+siap pakai untuk Three.js, Bevy/Rust, Unity, atau Godot.
 
 Pemakaian:
   blender --background --factory-startup --python export_glb.py -- <input.blend> <output.glb>
@@ -39,14 +41,44 @@ def main():
     model_col = bpy.data.collections.get("Model_Utama")
     pool = list(model_col.all_objects) if model_col is not None else list(bpy.context.scene.objects)
 
+    # Pulihkan sementara objek plafon/atap Interior Cutaway agar file .glb lengkap 100%
+    restored_cutaway = 0
+    for obj in pool:
+        if bool(obj.get("_demo_cutaway")) and (obj.hide_viewport or obj.hide_render):
+            obj.hide_viewport = False
+            obj.hide_render = False
+            restored_cutaway += 1
+
+    # Kumpulkan Armature yang dirujuk oleh modifier/parent mesh tampak agar skinning & pose tetap utuh
+    referenced_armatures = set()
+    for obj in pool:
+        if obj.name in studio_names or obj.name.startswith("Cutter_") or obj.hide_viewport or obj.hide_render:
+            continue
+        if obj.parent is not None and obj.parent.type == "ARMATURE":
+            referenced_armatures.add(obj.parent.name)
+        for mod in getattr(obj, "modifiers", []):
+            if mod.type == "ARMATURE" and mod.object is not None and mod.object.type == "ARMATURE":
+                referenced_armatures.add(mod.object.name)
+
     bpy.ops.object.select_all(action="DESELECT")
     selected_count = 0
+    has_armature = False
     for obj in pool:
         if obj.name in studio_names:
             continue
-        if obj.type not in ("MESH", "CURVE", "EMPTY"):
-            continue
         if obj.name.startswith("Cutter_"):
+            continue
+        if obj.type == "ARMATURE":
+            if obj.name in referenced_armatures:
+                obj.hide_viewport = False
+                try:
+                    obj.select_set(True)
+                    selected_count += 1
+                    has_armature = True
+                except RuntimeError:
+                    pass
+            continue
+        if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT", "EMPTY"):
             continue
         if obj.hide_viewport or obj.hide_render:
             continue
@@ -63,14 +95,16 @@ def main():
     if parent:
         os.makedirs(parent, exist_ok=True)
 
-    # Gunakan parameter aman lintas Blender 4.x / 5.x
+    # Gunakan parameter aman lintas Blender 4.x / 5.x (jangan apply Armature modifier bila rig diekspor)
     op_props = set(bpy.ops.export_scene.gltf.get_rna_type().properties.keys())
     kwargs = {
         "filepath": out_glb,
         "export_format": "GLB",
         "use_selection": True,
         "export_yup": True,
-        "export_apply": True,
+        "export_apply": (not has_armature),
+        "export_skins": has_armature,
+        "export_materials": "EXPORT",
         "export_cameras": False,
         "export_lights": False,
     }
@@ -81,7 +115,11 @@ def main():
         raise SystemExit(f"[GLB_EXPORT] FAILED — file keluaran tidak terbentuk: {out_glb}")
 
     size_bytes = os.path.getsize(out_glb)
-    print(f"[GLB_EXPORT] OK | path={out_glb} | bytes={size_bytes} | objs={selected_count}", flush=True)
+    print(
+        f"[GLB_EXPORT] OK | path={out_glb} | bytes={size_bytes} | objs={selected_count} | "
+        f"cutaway_restored={restored_cutaway} | rigged={has_armature}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

@@ -761,11 +761,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.10.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.11.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.10.0 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.11.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -801,7 +801,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.10.0 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.11.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -1072,6 +1072,7 @@
     dirty: false,
     confirmReset: false,
     confirmLaunchSlug: null,
+    confirmDeleteSlug: null,
     checkingSlugs: new Set(),
     checkResults: new Map(),
     exportingSlugs: new Set(),
@@ -1080,6 +1081,8 @@
     srtResults: new Map(),
     hqSlugs: new Set(),
     hqResults: new Map(),
+    turntableSlugs: new Set(),
+    turntableResults: new Map(),
     confirmUpdate: false,
     calibration: null,
     previewCache: new Map(),
@@ -1136,7 +1139,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.9.1');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.11.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1362,13 +1365,14 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.8.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.11.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
       if (p.glb_size_mb != null) tags.push(`<span class="pill pill-ok">${p.glb_size_mb} MB .glb</span>`);
       if (p.srt_file) tags.push(`<span class="pill pill-ok">SRT</span>`);
       if (p.hq_render_file) tags.push(`<span class="pill pill-ok">Cycles HQ</span>`);
+      if (p.turntable_size_mb != null) tags.push(`<span class="pill pill-ok">${p.turntable_size_mb} MB MP4</span>`);
       if (p.dims_pass === true) tags.push(`<span class="pill pill-ok">DIM PASS</span>`);
 
       const confirming = state.confirmLaunchSlug === p.slug;
@@ -1381,6 +1385,16 @@
           </div>
         </div>
       ` : '';
+      const confirmingDel = state.confirmDeleteSlug === p.slug;
+      const confirmDelBox = confirmingDel ? `
+        <div class="inline-confirm" style="background:var(--bd-error-soft);border-color:color-mix(in srgb, var(--bd-error) 35%, transparent);">
+          <div>Hapus permanen seluruh folder proyek <strong>${escapeHtml(p.slug)}</strong> (termasuk .blend, render, &amp; ekspor)?</div>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="btn btn-danger btn-sm" data-confirm-del="${escapeHtml(p.slug)}">Ya, Hapus Permanen</button>
+            <button type="button" class="btn btn-sm" data-cancel-del="1">Batal</button>
+          </div>
+        </div>
+      ` : '';
 
       const isChecking = state.checkingSlugs.has(p.slug);
       const checkRes = state.checkResults.get(p.slug);
@@ -1390,6 +1404,8 @@
       const srtRes = state.srtResults.get(p.slug);
       const isHq = state.hqSlugs.has(p.slug);
       const hqRes = state.hqResults.get(p.slug);
+      const isTt = state.turntableSlugs.has(p.slug);
+      const ttRes = state.turntableResults.get(p.slug);
       const checkBox = checkRes ? `
         <div class="check-result ${checkRes.passed ? 'pass' : 'fail'}">
           ${checkRes.passed
@@ -1414,12 +1430,22 @@
       const hqBox = hqRes ? `
         <div class="check-result ${hqRes.rendered ? 'pass' : 'fail'}">
           ${hqRes.rendered
-            ? `${escapeHtml(hqRes.engine || 'CYCLES')} HQ OK (${hqRes.duration_s} dtk · ${hqRes.samples} samples · ${hqRes.size_mb} MB)<br/>${escapeHtml(hqRes.file)}`
+            ? `${escapeHtml(hqRes.engine || 'CYCLES')} ${escapeHtml(hqRes.device || '')} HQ OK (${hqRes.duration_s} dtk · ${hqRes.samples} samples · ${hqRes.size_mb} MB)<br/>${escapeHtml(hqRes.file)}`
             : `Render HQ gagal: ${escapeHtml(hqRes.error || 'Error')}`}
+        </div>
+      ` : '';
+      const ttBox = ttRes ? `
+        <div class="check-result ${ttRes.rendered ? 'pass' : 'fail'}">
+          ${ttRes.rendered
+            ? `Turntable 360° MP4 OK (${ttRes.duration_s} dtk · ${ttRes.frames} frame @ ${ttRes.fps}fps · ${ttRes.mp4_size_mb} MB)<br/>${escapeHtml(ttRes.mp4_file)}`
+            : `Turntable MP4 gagal: ${escapeHtml(ttRes.error || 'Error')}`}
         </div>
       ` : '';
       const galleryBtn = (p.extra_renders && p.extra_renders.length > 1)
         ? `<button type="button" class="btn btn-sm" data-gallery="${escapeHtml(p.slug)}">Galeri (${p.extra_renders.length})</button>`
+        : '';
+      const copyChapBtn = p.chapters_file
+        ? `<button type="button" class="btn btn-sm" data-copy-chapters="${escapeHtml(p.slug)}">Salin Chapters</button>`
         : '';
       const syncOneBtn = p.core_outdated
         ? `<button type="button" class="btn btn-sm" data-sync-one="${escapeHtml(p.slug)}">Update Engine</button>`
@@ -1440,17 +1466,22 @@
             ${exportBox}
             ${srtBox}
             ${hqBox}
+            ${ttBox}
             ${confirmBox}
+            ${confirmDelBox}
             <div class="project-actions">
               <button type="button" class="btn btn-primary btn-sm" data-launch="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Jalankan Demo</button>
               <button type="button" class="btn btn-sm" data-check="${escapeHtml(p.slug)}" ${isChecking ? 'disabled' : ''}>${isChecking ? 'Memeriksa…' : 'Cek Headless'}</button>
               <button type="button" class="btn btn-sm" data-export-glb="${escapeHtml(p.slug)}" ${(isExporting || !p.blend_file) ? 'disabled' : ''}>${isExporting ? 'Mengekspor…' : 'Export GLB'}</button>
               <button type="button" class="btn btn-sm" data-export-srt="${escapeHtml(p.slug)}" ${isSrt ? 'disabled' : ''}>${isSrt ? 'Membuat SRT…' : 'Export SRT'}</button>
+              ${copyChapBtn}
               <button type="button" class="btn btn-sm" data-render-hq="${escapeHtml(p.slug)}" ${(isHq || !p.blend_file) ? 'disabled' : ''}>${isHq ? 'Rendering HQ…' : 'Render HQ'}</button>
+              <button type="button" class="btn btn-sm" data-turntable="${escapeHtml(p.slug)}" ${(isTt || !p.blend_file) ? 'disabled' : ''}>${isTt ? 'Merender MP4…' : 'Turntable MP4'}</button>
               ${syncOneBtn}
               ${galleryBtn}
               <button type="button" class="btn btn-sm" data-calibrate="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Kalibrasi UI</button>
               <button type="button" class="btn btn-sm" data-open="${escapeHtml(p.slug)}">Buka Folder</button>
+              <button type="button" class="btn btn-danger btn-sm" data-delete="${escapeHtml(p.slug)}">Hapus</button>
             </div>
           </div>
         </article>
@@ -1579,9 +1610,98 @@
         const slug = btn.dataset.syncOne;
         try {
           const res = await api('/api/projects/sync-runtime', 'POST', { project: slug });
-          state.overview.projects = res.projects;
+          // Bersihkan cache pratinjau lama agar thumbnail hasil re-import overwrite langsung terbarui!
+      for (const k of [...state.previewCache.keys()]) {
+        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
+      }
+      state.overview.projects = res.projects;
           renderProjects();
           showToast(`Engine "${slug}" diperbarui ke v${res.plugin_version}!`);
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-turntable]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.turntable;
+        if (state.turntableSlugs.has(slug)) return;
+        state.turntableSlugs.add(slug);
+        renderProjects();
+        showToast('Merender video Turntable 360° MP4 (H.264) untuk "' + slug + '" di background…');
+        try {
+          if (state.dirty) await saveDraft(false);
+          const res = await api('/api/projects/render-turntable', 'POST', { project: slug, frames: 72, fps: 24, res: '1280x720', samples: 16 });
+          state.turntableResults.set(slug, res);
+          const proj = bySlug.get(slug);
+          if (proj && res.rendered) {
+            proj.turntable_file = res.mp4_file;
+            proj.turntable_size_mb = res.mp4_size_mb;
+          }
+          showToast(`Turntable MP4 selesai (${res.mp4_size_mb} MB · ${res.duration_s} dtk)!`);
+        } catch (err) {
+          state.turntableResults.set(slug, { rendered: false, error: err.message });
+          showToast(err.message, 'err');
+        } finally {
+          state.turntableSlugs.delete(slug);
+          renderProjects();
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-copy-chapters]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.copyChapters;
+        try {
+          const res = await api('/api/projects/chapters', 'POST', { project: slug });
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(res.content);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = res.content;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          showToast(`YouTube Chapters "${slug}" disalin ke clipboard!`);
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-delete]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.confirmDeleteSlug = btn.dataset.delete;
+        state.confirmLaunchSlug = null;
+        renderProjects();
+      });
+    });
+
+    list.querySelectorAll('[data-cancel-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.confirmDeleteSlug = null;
+        renderProjects();
+      });
+    });
+
+    list.querySelectorAll('[data-confirm-del]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.confirmDel;
+        state.confirmDeleteSlug = null;
+        try {
+          const res = await api('/api/projects/delete', 'POST', { project: slug, confirm: true });
+          for (const k of [...state.previewCache.keys()]) {
+            if (k.startsWith(slug + '::')) state.previewCache.delete(k);
+          }
+          state.overview.projects = res.projects;
+          renderTopbar();
+          renderProjects();
+          showToast(`Proyek "${slug}" telah dihapus.`);
         } catch (err) {
           showToast(err.message, 'err');
         }
@@ -1591,6 +1711,7 @@
     list.querySelectorAll('[data-launch]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.confirmLaunchSlug = btn.dataset.launch;
+        state.confirmDeleteSlug = null;
         renderProjects();
       });
     });
@@ -1656,6 +1777,7 @@
 
   async function loadOverview(force = false) {
     try {
+      if (force) state.previewCache.clear();
       const ov = force ? await api('/api/refresh', 'POST', {}) : await api('/api/overview', 'GET');
       state.overview = ov;
       state.draft = structuredClone(ov.settings);
@@ -1743,6 +1865,10 @@
       state.overview.settings = res.settings;
       state.overview.resolved_output_dir = res.resolved_output_dir;
       state.overview.blender = res.blender;
+      // Bersihkan cache pratinjau lama agar thumbnail hasil re-import overwrite langsung terbarui!
+      for (const k of [...state.previewCache.keys()]) {
+        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
+      }
       state.overview.projects = res.projects;
       state.draft = structuredClone(res.settings);
       setDirty(false);
@@ -1830,7 +1956,7 @@
       const res = await api('/api/update-apply', 'POST', {});
       showToast(res.message || 'Update selesai!');
       if (res.updated) {
-        setTimeout(() => location.reload(), 1800);
+        setTimeout(() => location.reload(), 2200);
       }
     } catch (err) {
       showToast(err.message, 'err');
@@ -1842,6 +1968,10 @@
   document.getElementById('btnSyncAllRuntime').addEventListener('click', async () => {
     try {
       const res = await api('/api/projects/sync-runtime', 'POST', { all: true });
+      // Bersihkan cache pratinjau lama agar thumbnail hasil re-import overwrite langsung terbarui!
+      for (const k of [...state.previewCache.keys()]) {
+        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
+      }
       state.overview.projects = res.projects;
       renderProjects();
       showToast(`${res.updated_count} proyek demo diperbarui ke engine v${res.plugin_version}!`);
@@ -1998,6 +2128,10 @@
         interior: document.getElementById('impInterior').checked,
         overwrite: document.getElementById('impOverwrite').checked,
       });
+      // Bersihkan cache pratinjau lama agar thumbnail hasil re-import overwrite langsung terbarui!
+      for (const k of [...state.previewCache.keys()]) {
+        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
+      }
       state.overview.projects = res.projects;
       renderTopbar();
       renderProjects();

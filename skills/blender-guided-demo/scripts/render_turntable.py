@@ -1,0 +1,253 @@
+"""
+render_turntable.py — Renderer video Turntable 360° MP4 (H.264 bawaan Blender, nol dependensi FFmpeg eksternal!).
+Berjalan 100% di background (--background), nol jendela GUI & nol gerak mouse.
+
+Pemakaian:
+  blender --background --factory-startup --gpu-backend opengl --python render_turntable.py -- \
+      <input.blend> <output.mp4> [--frames=72] [--fps=24] [--res=1280x720] [--samples=16] [--margin=1.28]
+"""
+import json
+import math
+import os
+import sys
+
+import bpy
+from mathutils import Euler, Vector
+
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+
+def _parse_args():
+    if "--" not in sys.argv:
+        raise SystemExit("Usage: blender --background --python render_turntable.py -- <input.blend> <output.mp4> [options]")
+    args = sys.argv[sys.argv.index("--") + 1:]
+    if len(args) < 2:
+        raise SystemExit("Need <input.blend> and <output.mp4> arguments.")
+    cfg = {
+        "blend_path": os.path.abspath(args[0]),
+        "out_mp4": os.path.abspath(args[1]),
+        "frames": 72,
+        "fps": 24,
+        "res_x": 1280,
+        "res_y": 720,
+        "samples": 16,
+        "margin": 1.28,
+        "pitch_deg": 22.0,
+        "front_axis": None,
+    }
+    for a in args[2:]:
+        if a.startswith("--frames="):
+            try:
+                cfg["frames"] = max(12, min(360, int(a.split("=", 1)[1])))
+            except ValueError:
+                pass
+        elif a.startswith("--fps="):
+            try:
+                cfg["fps"] = max(12, min(60, int(a.split("=", 1)[1])))
+            except ValueError:
+                pass
+        elif a.startswith("--res="):
+            try:
+                w, h = a.split("=", 1)[1].lower().split("x", 1)
+                # H.264 memerlukan dimensi genap
+                cfg["res_x"] = (max(320, min(3840, int(w))) // 2) * 2
+                cfg["res_y"] = (max(240, min(2160, int(h))) // 2) * 2
+            except ValueError:
+                pass
+        elif a.startswith("--samples="):
+            try:
+                cfg["samples"] = max(4, min(128, int(a.split("=", 1)[1])))
+            except ValueError:
+                pass
+        elif a.startswith("--margin="):
+            try:
+                cfg["margin"] = max(0.85, min(2.5, float(a.split("=", 1)[1])))
+            except ValueError:
+                pass
+        elif a.startswith("--pitch="):
+            try:
+                cfg["pitch_deg"] = max(5.0, min(65.0, float(a.split("=", 1)[1])))
+            except ValueError:
+                pass
+        elif a.startswith("--front="):
+            v = a.split("=", 1)[1].strip().upper()
+            if v in ("-Y", "+Y", "+X", "-X"):
+                cfg["front_axis"] = v
+    return cfg
+
+
+def _compute_visible_bounds():
+    studio_col = bpy.data.collections.get("Studio")
+    studio_names = {o.name for o in studio_col.all_objects} if studio_col is not None else set()
+    model_col = bpy.data.collections.get("Model_Utama")
+    pool = list(model_col.all_objects) if model_col is not None else list(bpy.context.scene.objects)
+
+    bpy.context.view_layer.update()
+    pts = []
+    for o in pool:
+        if o.name in studio_names or o.name.startswith("Cutter_"):
+            continue
+        if o.type not in ("MESH", "CURVE", "SURFACE", "FONT"):
+            continue
+        if o.hide_viewport or o.hide_render:
+            continue
+        if hasattr(o, "bound_box") and o.bound_box:
+            mw = o.matrix_world
+            for c in o.bound_box:
+                pts.append(mw @ Vector(c))
+    if not pts:
+        return Vector((0.0, 0.0, 0.5)), Vector((1.0, 1.0, 1.0)), 1.0
+    mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    center = (mn + mx) * 0.5
+    size = mx - mn
+    radius = max(0.02, size.length * 0.5)
+    return center, size, radius
+
+
+def _detect_front_yaw(blend_path, explicit_front):
+    front = explicit_front
+    if front is None:
+        plan_path = os.path.join(os.path.dirname(blend_path), "import_plan.json")
+        if os.path.isfile(plan_path):
+            try:
+                with open(plan_path, "r", encoding="utf-8") as fh:
+                    front = str(json.load(fh).get("front_axis", "-Y")).upper()
+            except Exception:
+                front = "-Y"
+        else:
+            front = "-Y"
+    base_map = {"-Y": 35.0, "+Y": 145.0, "+X": 125.0, "-X": 305.0}
+    return math.radians(base_map.get(front, 35.0))
+
+
+def main():
+    cfg = _parse_args()
+    blend_path = cfg["blend_path"]
+    out_mp4 = cfg["out_mp4"]
+    if not os.path.isfile(blend_path):
+        raise SystemExit(f"[TURNTABLE] FAILED — file .blend tidak ditemukan: {blend_path}")
+
+    bpy.ops.wm.open_mainfile(filepath=blend_path)
+    sc = bpy.context.scene
+
+    for obj in bpy.data.objects:
+        if obj.type == "LIGHT":
+            try:
+                obj.visible_camera = False
+            except Exception:
+                pass
+        if obj.name.startswith("Cutter_"):
+            obj.hide_render = True
+            obj.hide_viewport = True
+
+    center, size, radius = _compute_visible_bounds()
+    start_yaw = _detect_front_yaw(blend_path, cfg["front_axis"])
+    elev = math.radians(cfg["pitch_deg"])
+    lens_mm = 50.0
+    sensor_w = 36.0
+    aspect = float(cfg["res_y"]) / max(1.0, float(cfg["res_x"]))
+    tan_h = (sensor_w * 0.5) / lens_mm
+    tan_v = tan_h * aspect
+    hx, hy, hz = size.x * 0.5, size.y * 0.5, size.z * 0.5
+    r_xy = math.hypot(hx, hy)
+    proj_v = hz * math.cos(elev) + max(hx, hy) * math.sin(elev) * 0.65
+    margin_eff = max(1.05, cfg["margin"] * 0.92)
+    dist_v = (proj_v * margin_eff) / max(1e-4, tan_v)
+    dist_h = (r_xy * margin_eff) / max(1e-4, tan_h)
+    dist = max(0.30, dist_v, dist_h)
+
+    # Buat pivot Empty + Kamera Turntable untuk loop 360° tanpa gimbal-lock
+    pivot = bpy.data.objects.new("__Turntable_Pivot__", None)
+    pivot.location = center
+    pivot.rotation_mode = "XYZ"
+    sc.collection.objects.link(pivot)
+
+    cam_data = bpy.data.cameras.new("__Turntable_Cam__")
+    cam_data.lens = 50.0
+    cam_data.clip_start = max(0.0005, min(0.05, radius * 0.002))
+    cam_data.clip_end = max(1000.0, radius * 80.0)
+    cam_obj = bpy.data.objects.new("__Turntable_Cam__", cam_data)
+    sc.collection.objects.link(cam_obj)
+
+    # Posisi lokal kamera relatif pivot (menghadap pusat dari sisi depan 3/4)
+    horiz = dist * math.cos(elev)
+    local_dir = Vector((math.sin(start_yaw) * horiz, -math.cos(start_yaw) * horiz, dist * math.sin(elev)))
+    cam_obj.parent = pivot
+    cam_obj.location = local_dir
+    cam_obj.rotation_euler = (-local_dir).to_track_quat("-Z", "Y").to_euler()
+    sc.camera = cam_obj
+
+    # Keyframe rotasi Z linear: 1..N agar loop 360° mulus tanpa jeda
+    frames = cfg["frames"]
+    sc.frame_start = 1
+    sc.frame_end = frames
+    sc.frame_step = 1
+    sc.render.fps = cfg["fps"]
+
+    pivot.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+    pivot.keyframe_insert(data_path="rotation_euler", index=2, frame=1)
+    pivot.rotation_euler = Euler((0.0, 0.0, math.tau * ((frames - 1) / float(frames))), "XYZ")
+    pivot.keyframe_insert(data_path="rotation_euler", index=2, frame=frames)
+
+    # Set interpolasi LINEAR agar kecepatan putar konstan (kompatibel Blender 4.x & 5.x layered actions)
+    if pivot.animation_data and pivot.animation_data.action:
+        act = pivot.animation_data.action
+        fcurves = getattr(act, "fcurves", None)
+        if fcurves is None and hasattr(act, "layers"):
+            fcurves = []
+            for lay in act.layers:
+                for strip in getattr(lay, "strips", []):
+                    for bag in getattr(strip, "channelbags", []):
+                        fcurves.extend(getattr(bag, "fcurves", []))
+        for fc in (fcurves or []):
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"
+
+    # Konfigurasi EEVEE cepat & tajam + FFmpeg H.264 MP4 bawaan Blender
+    sc.render.engine = "BLENDER_EEVEE"
+    if hasattr(sc, "eevee") and hasattr(sc.eevee, "taa_render_samples"):
+        sc.eevee.taa_render_samples = int(cfg["samples"])
+    sc.render.resolution_x = cfg["res_x"]
+    sc.render.resolution_y = cfg["res_y"]
+    sc.render.resolution_percentage = 100
+
+    ims = sc.render.image_settings
+    if hasattr(ims, "media_type"):
+        ims.media_type = "VIDEO"
+    ims.file_format = "FFMPEG"
+    sc.render.ffmpeg.format = "MPEG4"
+    sc.render.ffmpeg.codec = "H264"
+    if hasattr(sc.render.ffmpeg, "constant_rate_factor"):
+        sc.render.ffmpeg.constant_rate_factor = "HIGH"
+    if hasattr(sc.render.ffmpeg, "ffmpeg_preset"):
+        sc.render.ffmpeg.ffmpeg_preset = "GOOD"
+    if hasattr(sc.render.ffmpeg, "audio_codec"):
+        sc.render.ffmpeg.audio_codec = "NONE"
+
+    parent = os.path.dirname(out_mp4)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    sc.render.use_file_extension = False
+    sc.render.filepath = out_mp4
+
+    bpy.ops.render.render(animation=True)
+
+    if not os.path.isfile(out_mp4):
+        raise SystemExit(f"[TURNTABLE] FAILED — file video MP4 tidak terbentuk: {out_mp4}")
+
+    size_bytes = os.path.getsize(out_mp4)
+    if size_bytes < 4096:
+        raise SystemExit(f"[TURNTABLE] FAILED — file video terlalu kecil ({size_bytes} bytes): {out_mp4}")
+
+    print(
+        f"[TURNTABLE] OK | path={out_mp4} | bytes={size_bytes} | frames={frames} | "
+        f"fps={cfg['fps']} | res={cfg['res_x']}x{cfg['res_y']} | samples={cfg['samples']}",
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    main()
