@@ -1,6 +1,6 @@
 @echo off
 setlocal DisableDelayedExpansion
-title Upload & Update agy-blender-demo ke GitHub
+title Upload ^& Update agy-blender-demo ke GitHub
 
 set "REPO_DIR=%~dp0"
 cd /d "%REPO_DIR%"
