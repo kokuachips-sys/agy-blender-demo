@@ -169,7 +169,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.9.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.9.1' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -563,7 +563,7 @@ function scanProjects(outputDir) {
     const hqRel = 'renders/hero_cycles_hq.png';
     const hasHqRender = existsSync(path.join(pDir, hqRel));
     const isImported = existsSync(path.join(pDir, 'import_plan.json'));
-    const currentPluginVer = String(PLUGIN_META.version || '0.9.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.9.1');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -618,7 +618,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.9.0',
+      version: PLUGIN_META.version || '0.9.1',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1001,7 +1001,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.9.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.9.1').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1181,7 +1181,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.9.0'),
+      plugin_version: String(PLUGIN_META.version || '0.9.1'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1557,7 +1557,7 @@ async function handleImportBlend(data) {
 
   const title = (typeof data?.title === 'string' && data.title.trim()) ? data.title.trim().slice(0, 120) : prettifySlug(slug);
   const preset = PRESET_MAP.has(String(data?.preset || '').toLowerCase()) ? String(data.preset).toLowerCase() : settings.detail_preset;
-  const order = ['bottom_up', 'collection', 'size_desc'].includes(data?.order) ? data.order : 'bottom_up';
+  const order = ['smart', 'bottom_up', 'collection', 'size_desc'].includes(data?.order) ? data.order : 'smart';
   const anim = ['mixed', 'scale', 'slide'].includes(data?.anim) ? data.anim : 'mixed';
   const frontAxis = ['-Y', '+Y', '+X', '-X'].includes(String(data?.front_axis || '').toUpperCase()) ? String(data.front_axis).toUpperCase() : '-Y';
   const autoGround = data?.auto_ground !== false;
@@ -1797,7 +1797,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.9.0',
+            version: PLUGIN_META.version || '0.9.1',
             port,
           },
         });
@@ -1928,7 +1928,7 @@ function startStandaloneHttp() {
   server.listen(port, host, () => {
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.9.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.9.1'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

@@ -2,6 +2,16 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.9.1] — 2026-12-30
+
+### Fixed & Improved
+- **Filter Cerdas Aset Game-Ready & Studio pada `import_blend_to_demo.py`**:
+  - Otomatis menyaring lantai studio raksasa (`Studio_Ground_Plane`, backdrop, cyclorama, outlier bidang datar >18m / >6× median), koleksi studio/kamera/collision (`13_CAMERA_AND_STUDIO`, `14_COLLISION_HULLS`), collision hull game-engine (`UCX_*`, `UBX_*`, `USP_*`, `UCP_*`, `COL_*`, `*Collision*`), serta objek `hide_render=True` atau `display_type` `WIRE`/`BOUNDS`.
+  - Mencegah framing kamera tertarik mundur akibat lantai 80m dan mencegah kotak collision menutupi bodi model!
+- **Urutan Rakit `smart` (Default Baru)** di `+ Import .blend Sendiri`:
+  - Otomatis menyusun koleksi secara logis (**Sasis/Rangka → Roda → Kabin/Bodi → Struktur/Tower → Detail → Aksen RGB/LED & Logo di akhir** agar lampu tidak melayang sebelum bodinya ada).
+- **Framing Hero Ketat (`margin=1.22`), Transisi Kamera Antar-Bab, Pemulihan Material Bertahap (hingga 3 tahap: Bodi → Detail → Emisi RGB), & Pencahayaan Studio Adaptif** agar model penuh lampu RGB tampil dramatis & jelas.
+
 ## [0.9.0] — 2026-12-30
 
 ### Added

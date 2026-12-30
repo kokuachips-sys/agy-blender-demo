@@ -761,11 +761,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.9.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.9.1</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.9.0 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.9.1 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -801,7 +801,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.9.0 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.9.1 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -909,6 +909,7 @@
           <div class="field">
             <div class="field-label"><span>Urutan Rakit</span></div>
             <select class="text-input" id="impOrder">
+              <option value="smart">Otomatis Cerdas (Rekomendasi — Rangka → Bodi → Detail → RGB)</option>
               <option value="bottom_up">Bawah → Atas (Z) — Furnitur, Bangunan, Mobil</option>
               <option value="collection">Per Koleksi (Outliner) — Tiap Koleksi jadi Bab</option>
               <option value="size_desc">Besar → Kecil — Struktur Utama lalu Detail</option>
@@ -1124,7 +1125,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.9.0');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.9.1');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
