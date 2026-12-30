@@ -1,4 +1,14 @@
-# agy-blender-demo — Blender Guided Demo Studio
+<div align="center">
+  <img src="./assets/logo.png" alt="Blender Guided Demo Studio Logo" width="96" height="96" />
+  <h1>agy-blender-demo — Blender Guided Demo Studio</h1>
+  <p>
+    <a href="https://github.com/kokuachips-sys/agy-blender-demo/releases/latest"><img src="https://img.shields.io/github/v/release/kokuachips-sys/agy-blender-demo?style=flat-square&color=0ea5e9" alt="Latest Release" /></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-22a06b?style=flat-square" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/Blender-4.x%20%7C%205.x-f97316?style=flat-square" alt="Blender 4.x / 5.x" />
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-1d4ed8?style=flat-square" alt="Windows 10/11" />
+    <img src="https://img.shields.io/badge/Dependencies-Zero-64748b?style=flat-square" alt="Zero Dependencies" />
+  </p>
+</div>
 
 Plugin Antigravity **zero-dependency** untuk membangun demo modeling 3D terpandu yang siap rekam (**record-ready**) langsung **di dalam Blender** (Windows), lengkap dengan panel pengaturan **Blender Demo Studio** (`Low` / `Medium` / `High` / `Ultra`), gerakan kursor mouse Win32 presisi, real Edit Mode, cat PBR bertahap, studio 3-lampu, dan verifikasi **Headless-First** yang aman saat Anda tetap bekerja.
 
@@ -92,10 +102,14 @@ agy-blender-demo/
 ├── plugin.json                              # Manifest plugin Antigravity
 ├── settings.default.json                    # Skema pengaturan default
 ├── Buka Pengaturan.bat                      # Launcher standalone UI (browser)
-├── install.ps1                              # Installer / updater Windows
+├── Upload ke GitHub.bat                     # Helper 1-klik sync, commit & push ke GitHub
+├── install.ps1                              # Installer / updater Windows (smart auto-restart)
 ├── sync-plugin.ps1                          # Sync cepat untuk pengembangan
+├── setup-desktop-autostart.ps1              # Pemasang shortcut Desktop, ikon .ico & auto-start
 ├── assets/
-│   └── logo.svg
+│   ├── agy-blender-demo.ico                 # Ikon Windows multi-resolusi (16px–256px)
+│   ├── logo.png                             # Ikon PNG plugin & favicon (256x256)
+│   └── logo.svg                             # Sumber vektor ikon
 ├── rules/
 │   └── AGENTS.md                            # Aturan always-on pembacaan settings.json
 ├── sidecars/
