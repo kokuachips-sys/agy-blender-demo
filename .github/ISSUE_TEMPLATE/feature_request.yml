@@ -1,0 +1,33 @@
+name: Feature Request
+description: Usulkan fitur baru, preset material PBR, efek animasi, atau peningkatan Blender Demo Studio.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Kebutuhan / Masalah yang Ingin Diselesaikan
+      description: Jelaskan workflow atau masalah yang membuat fitur ini bermanfaat.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Usulan Solusi
+      description: Jelaskan bagaimana fitur ini idealnya bekerja.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area Fitur
+      options:
+        - Modeling Animation Presets (blender_demo_core.py)
+        - Procedural PBR Materials (blender_demo_materials.py)
+        - Blender Demo Studio Panel / Gallery
+        - Installer & Multi-PC Workflow
+        - Dokumentasi & Template
+    validations:
+      required: false

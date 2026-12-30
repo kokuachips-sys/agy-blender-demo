@@ -1,97 +1,184 @@
 <div align="center">
-  <img src="./assets/logo.png" alt="Blender Guided Demo Studio Logo" width="96" height="96" />
-  <h1>agy-blender-demo — Blender Guided Demo Studio</h1>
+  <a href="https://github.com/kokuachips-sys/agy-blender-demo">
+    <img src="./assets/banner.png" alt="agy-blender-demo — Blender Guided Demo Studio" width="100%" />
+  </a>
+
+  <br /><br />
+
   <p>
     <a href="https://github.com/kokuachips-sys/agy-blender-demo/releases/latest"><img src="https://img.shields.io/github/v/release/kokuachips-sys/agy-blender-demo?style=flat-square&color=0ea5e9" alt="Latest Release" /></a>
+    <a href="https://github.com/kokuachips-sys/agy-blender-demo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kokuachips-sys/agy-blender-demo/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-22a06b?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Blender-4.x%20%7C%205.x-f97316?style=flat-square" alt="Blender 4.x / 5.x" />
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-1d4ed8?style=flat-square" alt="Windows 10/11" />
     <img src="https://img.shields.io/badge/Dependencies-Zero-64748b?style=flat-square" alt="Zero Dependencies" />
   </p>
+
+  <p>
+    <strong>Plugin Antigravity zero-dependency</strong> untuk membangun demo modeling 3D terpandu yang siap rekam (<em>record-ready</em>) langsung <strong>di dalam Blender</strong> — lengkap dengan panel <strong>Blender Demo Studio</strong>, preset <code>Low → Ultra</code>, kursor Win32 presisi, Edit Mode nyata, cat PBR bertahap, dan verifikasi <strong>Headless-First</strong>.
+  </p>
+
+  <p>
+    <a href="#showcase-hasil-nyata">Showcase</a> &middot;
+    <a href="#fitur-utama">Fitur</a> &middot;
+    <a href="#preset-tingkat-detail">Preset</a> &middot;
+    <a href="#arsitektur-sistem">Arsitektur</a> &middot;
+    <a href="#instalasi-cepat-windows">Instalasi</a> &middot;
+    <a href="#kontrol-live--cli-lanjutan">Kontrol &amp; CLI</a> &middot;
+    <a href="#roadmap">Roadmap</a>
+  </p>
 </div>
 
-Plugin Antigravity **zero-dependency** untuk membangun demo modeling 3D terpandu yang siap rekam (**record-ready**) langsung **di dalam Blender** (Windows), lengkap dengan panel pengaturan **Blender Demo Studio** (`Low` / `Medium` / `High` / `Ultra`), gerakan kursor mouse Win32 presisi, real Edit Mode, cat PBR bertahap, studio 3-lampu, dan verifikasi **Headless-First** yang aman saat Anda tetap bekerja.
+---
 
-> Tanpa Blender add-on, tanpa MCP server, tanpa `pip install`, dan tanpa `npm install`.
+> **Nol dependensi eksternal:** tanpa Blender add-on, tanpa MCP server, tanpa `pip install`, dan tanpa `npm install`. Setiap folder demo yang dihasilkan tetap **100% portabel** di PC Windows lain.
+
+---
+
+## Showcase Hasil Nyata
+
+Semua gambar berikut dihasilkan secara prosedural langsung di Blender 5.3 melalui engine `agy-blender-demo` (diaudit headless sebelum dibuka):
+
+| Ultra-Detail — Suzuki Jimny 5-Door (90 Langkah) | Medium — Kursi Gamers Ergonomis (25 Langkah) |
+| :---: | :---: |
+| <img src="./assets/showcase/jimny_5door_ultra.jpg" alt="Suzuki Jimny 5-Door 4-Angle PBR Contact Sheet" width="100%" /> | <img src="./assets/showcase/kursi_gamers_medium.jpg" alt="Kursi Gamers 4-Angle PBR Contact Sheet" width="100%" /> |
+| **116 objek** · **8 Bab** · **5× Edit Mode** · **Uji Belok 26°** · **6-Tahap PBR** · **Studio 4-Lampu** · `8/8 Dimensi Resmi PASS` | **48 objek** · **Boolean Cut Lubang Sabuk** · **2× Edit Mode** · **Curve Armrest 4D** · **PBR Kulit Racing & Krom** · `[AUDIT] PASS` |
 
 ---
 
 ## Fitur Utama
 
-- **Panel Pengaturan Visual (`Blender Demo Studio`)**
-  - Jalan otomatis sebagai **Sidecar Panel** di Antigravity Desktop, **dan** bisa dibuka langsung lewat browser (CLI / standalone) via [`Buka Pengaturan.bat`](./Buka%20Pengaturan.bat).
-  - Pilih preset detail **Low / Medium / High / Ultra**, atur kecepatan pemutaran (`0.5× – 3.0×`), GPU backend (`OpenGL` / `Vulkan`), bahasa HUD (`Indonesia` / `English`), folder output, serta **9 sakelar fitur modeling & HUD**.
-  - **Galeri Demo Lokal**: otomatis memindai proyek demo di folder output, menampilkan pratinjau multi-sudut di Lightbox zoom (`contact_sheet.png`, `detail_*.png`, `clay_sheet.png`), jumlah langkah, versi engine, ukuran `.blend`, status `DIM PASS`, serta tombol cepat **Jalankan Demo**, **Cek Headless**, **Kalibrasi UI**, dan **Buka Folder**.
-- **Engine Reusable `v0.6.2` (`blender_demo_core.py`)**
-  - Proyeksi koordinat 3D & tombol UI Blender yang sadar **Per-Monitor DPI v2** (1080p / 1440p / 4K) dengan **PID-exact Win32 window matching**.
-  - Kursor anti-teleport (velocity-capped ease-out + glide polyline 3D mulus), sistem **Bab (Chapter)**, HUD anti-overflow, widget **Screencast Keys & Mouse**, serta klik ripple per komponen (`click_each=True`).
-  - Preset lengkap: Scale Reveal, Slide Assembly, Mesh Build per-face, Tube/Curve, Modifier Ramp, Boolean Multi-Cutter, **Real Edit Mode** (validasi 0-match), Uji Gerak Mekanis, Inspeksi Wireframe, Cat PBR Bertahap, Studio 3-Lampu Bertahap, dan Orbit Showcase 360°.
-  - Otomatis membaca `speed`, `show_hud`, dan `show_screencast` dari `%USERPROFILE%\.gemini\config\agy-blender-demo.settings.json` (tetap 100% portabel bila folder demo disalin ke PC lain).
-- **Library Material PBR Prosedural `v0.4.0` (`blender_demo_materials.py`)**
-  - Preset kayu, logam, cat otomotif clearcoat + orange-peel, kaca tipis/padat EEVEE 5.x, karet, plastik bertekstur, kain, kulit, beton, keramik, dan emisi.
-- **Verifikasi Headless-First**
-  - Audit geometri otomatis (`[AUDIT] PASS`), validasi toleransi dimensi milimeter (`validation_report.json`), contact sheet 4 sudut + close-up detail, serta dry-run timeline penuh (`run_headless_check.py`) **tanpa membuka GUI Blender atau menggerakkan mouse Anda**.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Panel Blender Demo Studio</h3>
+      <ul>
+        <li>Jalan otomatis sebagai <strong>Sidecar Panel</strong> Antigravity <em>dan</em> server mandiri (<code>http://127.0.0.1:24280</code>) via shortcut Desktop / <a href="./Buka%20Pengaturan.bat">Buka Pengaturan.bat</a>.</li>
+        <li>Pilih preset <strong>Low / Medium / High / Ultra</strong> satu klik, slider kecepatan (<code>0.5×–3.0×</code>), GPU backend (<code>OpenGL</code>/<code>Vulkan</code>), bahasa HUD (<code>ID</code>/<code>EN</code>), serta <strong>9 sakelar fitur</strong>.</li>
+        <li><strong>Galeri Demo Lokal:</strong> pratinjau multi-sudut di Lightbox zoom, tombol <strong>Cek Headless</strong> di background, <strong>Jalankan Demo</strong>, <strong>Kalibrasi UI</strong>, &amp; <strong>Buka Folder</strong>.</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>Core Engine v0.6.2 &amp; PBR v0.4.0</h3>
+      <ul>
+        <li>Proyeksi kursor 3D &amp; tombol UI Blender sadar <strong>Per-Monitor DPI v2</strong> (1080p/1440p/4K) dengan <strong>PID-exact Win32 window matching</strong>.</li>
+        <li>Animasi lengkap: Scale Reveal (<code>click_each</code>), Slide Assembly, Mesh Build per-face, Tube/Curve, Modifier Ramp, Boolean Multi-Cutter, <strong>Real Edit Mode</strong>, Uji Mekanis, Wireframe, PBR Bertahap, Studio 4-Lampu, &amp; Orbit 360°.</li>
+        <li>Library PBR prosedural: kayu, logam, cat mobil clearcoat + orange-peel, kaca EEVEE 5.x (<code>thin</code>/<code>solid</code>), karet, plastik grain, kain, kulit, beton, keramik, &amp; emisi.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Tabel Preset Detail
+## Preset Tingkat Detail
 
-| Preset | Langkah | Objek | Bab | Edit Mode | Cat PBR | Studio | Estimasi Durasi |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Low** | 12–20 | 15–35 | 2–3 | 1× | 1 tahap | 1 langkah | ~45–60 detik |
-| **Medium** | 25–45 | 35–60 | 3–5 | 2× | 2–3 tahap | 1 langkah | ~1,5–2,5 menit |
-| **High** | 50–75 | 60–85 | 5–6 | 3–4× | 4 tahap | Bertahap | ~3–4 menit |
-| **Ultra** | 80–120+ | 80–140 | 6–8 | 4–6× | 5–6 tahap | 4-lampu bertahap | ~4,5–7 menit |
+| Preset | Target Langkah | Objek | Bab | Edit Mode | Cat PBR | Studio | Estimasi Durasi |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Low** | `12–20` | `15–35` | `2–3` | `1×` | 1 tahap | 1 langkah | ~45–60 detik |
+| **Medium** | `25–45` | `35–60` | `3–5` | `2×` | 2–3 tahap | 1 langkah | ~1,5–2,5 menit |
+| **High** | `50–75` | `60–85` | `5–6` | `3–4×` | 4 tahap | Bertahap | ~3–4 menit |
+| **Ultra** *(default)* | `80–120+` | `80–140` | `6–8` | `4–6×` | 5–6 tahap | 4-lampu bertahap | ~4,5–7 menit |
+
+---
+
+## Arsitektur Sistem
+
+```mermaid
+flowchart LR
+    U["Pengguna / Prompt Antigravity"] --> R["rules/AGENTS.md + SKILL.md"]
+    S["Blender Demo Studio (Sidecar / Browser :24280)"] <--> CFG["~/.gemini/config/agy-blender-demo.settings.json"]
+    R --> CFG
+    R --> GEN["Generasi model_geometry.py & model_demo.py"]
+    GEN --> QA["Headless-First QA (run_headless_check.py + Contact Sheet)"]
+    QA -->|"[AUDIT] PASS"| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.6.2)"]
+    OUT --> BL["Blender 4.x / 5.x + Win32 Cursor & HUD + .blend"]
+```
 
 ---
 
 ## Instalasi Cepat (Windows)
 
 ### Persyaratan
-- Windows 10 / 11
-- [Blender 4.x / 5.x](https://www.blender.org/download/) (teruji penuh di Blender 5.3)
-- [Node.js 18+](https://nodejs.org/) (untuk menjalankan sidecar UI `Blender Demo Studio`)
-- Antigravity
+- **Windows 10 / 11**
+- **[Blender 4.x / 5.x](https://www.blender.org/download/)** *(teruji penuh di Blender 5.3)*
+- **[Node.js 18+](https://nodejs.org/)** *(untuk sidecar & panel Blender Demo Studio)*
+- **Antigravity**
 
-### Langkah Install / Update
+### 1. Install Pertama Kali (Rekomendasi — Lengkap Shortcut Desktop & Auto-Start)
 ```powershell
 git clone https://github.com/kokuachips-sys/agy-blender-demo.git
 cd agy-blender-demo
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -WithDesktopAndAutoStart
 ```
 
-Flag `-WithDesktopAndAutoStart` (opsional) akan sekalian memasang **shortcut Desktop berikon kustom (`Blender Demo Studio`)** dan **auto-start background** saat login Windows (tanpa jendela hitam, langsung aktif di `http://127.0.0.1:24280`). Untuk mencopot shortcut & auto-start kapan saja:
+Installer otomatis melakukan:
+1. Memasang plugin ke `%USERPROFILE%\.gemini\config\plugins\agy-blender-demo\`.
+2. Membuat pengaturan awal di `%USERPROFILE%\.gemini\config\agy-blender-demo.settings.json` *(update berikutnya tidak pernah menimpa pengaturan Anda)*.
+3. Memasang **shortcut Desktop `Blender Demo Studio`** berikon kustom + **auto-start background** saat login Windows (tanpa jendela hitam).
+4. Membersihkan duplikat skill standalone lama bila ada.
+
+### 2. Ambil Update Terbaru (atau Sync Pengembangan)
+```powershell
+cd agy-blender-demo
+git pull
+powershell -ExecutionPolicy Bypass -File .\sync-plugin.ps1
+```
+*(Bila server background Blender Demo Studio sedang aktif, `sync-plugin.ps1` otomatis me-restart diam-diam agar pembaruan langsung berlaku.)*
+
+### 3. Copot Shortcut Desktop & Auto-Start (Opsional)
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\setup-desktop-autostart.ps1 -Uninstall
 ```
 
-Script `install.ps1` akan:
-1. Menyalin plugin ke `%USERPROFILE%\.gemini\config\plugins\agy-blender-demo\`.
-2. Membuat pengaturan awal di `%USERPROFILE%\.gemini\config\agy-blender-demo.settings.json` (jika belum ada — update berikutnya **tidak pernah** menimpa pengaturan Anda).
-3. Membersihkan duplikat skill lama `%USERPROFILE%\.gemini\config\skills\blender-guided-demo` bila ada agar tidak bentrok.
-
-Untuk update cepat saat mengembangkan repo lokal:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\sync-plugin.ps1
-```
-
 ---
 
-## Cara Menggunakan
+## Kontrol Live & CLI Lanjutan
 
-1. **Buka Pengaturan (Opsional — kapan saja):**
-   - Di Antigravity Desktop: buka panel sidecar **Blender Demo Studio**.
-   - Di terminal / Windows Explorer: klik ganda [`Buka Pengaturan.bat`](./Buka%20Pengaturan.bat) untuk membuka panel pengaturan di browser (`http://127.0.0.1:24280`).
-2. **Minta Agent Membuat Model 3D:**
-   - Contoh: *"Buatkan demo modeling 3D Blender Suzuki Jimny 5-Door"* atau *"Buatkan demo 3D Blender meja kerja minimalis"*.
-   - Agent otomatis membaca preset aktif (`Low` / `Medium` / `High` / `Ultra`), sakelar fitur, bahasa, dan folder output Anda, lalu memverifikasi seluruh model & timeline secara headless.
-3. **Jalankan & Rekam Demo:**
-   - Buka folder demo Anda dan klik ganda `Jalankan Demo.bat` (atau klik **Jalankan Demo** dari Galeri Demo Lokal di Blender Demo Studio).
-   - Kontrol live saat demo berjalan:
-     - **`SPACE`** — Pause / Lanjutkan
-     - **`→`** — Lewati / selesaikan cepat langkah aktif
-     - **`↑` / `↓`** — Ubah kecepatan langsung (`0.5× – 3.0×`)
-     - **`ESC`** — Stop darurat kapan saja
+Saat demo sedang berjalan di dalam Blender (rekam pakai **OBS** atau **Win+G**):
+
+| Tombol | Fungsi |
+| :---: | :--- |
+| **`SPACE`** | Pause / Lanjutkan dengan kompensasi timer mulus |
+| **`→`** | Lewati / selesaikan cepat langkah yang sedang aktif |
+| **`↑` / `↓`** | Naikkan / turunkan kecepatan langsung (`0.5× – 3.0×`) |
+| **`ESC`** | Stop darurat kapan saja *(otomatis merapikan Edit Mode & modifier)* |
+
+<details>
+<summary><strong>Opsi CLI <code>Jalankan Demo.bat</code> &amp; Kalibrasi UI Multi-DPI</strong></summary>
+
+```bat
+:: Jalankan normal (OpenGL aman semua GPU, kecepatan mengikuti settings.json)
+"Jalankan Demo.bat"
+
+:: Paksa kecepatan khusus (override settings.json)
+"Jalankan Demo.bat" --speed=1.8
+
+:: Gunakan Vulkan pada GPU modern
+"Jalankan Demo.bat" vulkan --speed=1.5
+
+:: Jalankan kalibrasi crosshair tombol UI Blender (hasil: ui_calibration_preview.png)
+"Jalankan Demo.bat" calibrate
+
+:: Uji tanpa menggerakkan mouse OS
+"Jalankan Demo.bat" --no-move-mouse --speed=2.5
+```
+
+Jika pada tema/DPI/versi Blender tertentu crosshair sedikit bergeser, salin `skills/blender-guided-demo/templates/ui_calibration.example.json` menjadi `ui_calibration.json` di folder demo Anda dan sesuaikan offset piksel tanpa mengubah skrip Python.
+
+</details>
+
+<details>
+<summary><strong>FAQ &amp; Troubleshooting Singkat</strong></summary>
+
+- **Muncul popup Vulkan saat membuka Blender 5.x di GPU lama (misal GT 710)?**
+  Pastikan di **Blender Demo Studio** pilihan GPU Backend tetap **`OpenGL`** (default). `Jalankan Demo.bat` otomatis meneruskan `--gpu-backend opengl`.
+- **Apakah folder demo bisa dikirim ke PC teman yang tidak punya Antigravity / Node.js?**
+  **Bisa!** Setiap folder demo membawa salinan `blender_demo_core.py`, `blender_demo_materials.py`, dan `Jalankan Demo.bat`. Selama ada Blender di Windows, klik ganda `Jalankan Demo.bat` langsung berjalan.
+- **Apakah pengujian otomatis akan membuka jendela Blender atau mengganggu mouse saya?**
+  **Tidak.** Fitur **Headless-First** aktif secara default: semua audit geometri, render contact sheet, dan tombol **Cek Headless** berjalan 100% di background (`--background`).
+
+</details>
 
 ---
 
@@ -99,6 +186,10 @@ powershell -ExecutionPolicy Bypass -File .\sync-plugin.ps1
 
 ```text
 agy-blender-demo/
+├── .github/
+│   ├── workflows/ci.yml                     # CI otomatis Windows (JSON, JS, Python, PS1 AST, API smoke)
+│   ├── ISSUE_TEMPLATE/                      # Form Bug Report & Feature Request
+│   └── PULL_REQUEST_TEMPLATE.md
 ├── plugin.json                              # Manifest plugin Antigravity
 ├── settings.default.json                    # Skema pengaturan default
 ├── Buka Pengaturan.bat                      # Launcher standalone UI (browser)
@@ -107,9 +198,11 @@ agy-blender-demo/
 ├── sync-plugin.ps1                          # Sync cepat untuk pengembangan
 ├── setup-desktop-autostart.ps1              # Pemasang shortcut Desktop, ikon .ico & auto-start
 ├── assets/
+│   ├── banner.png                           # Hero Banner & GitHub Social Preview (1280×640)
 │   ├── agy-blender-demo.ico                 # Ikon Windows multi-resolusi (16px–256px)
-│   ├── logo.png                             # Ikon PNG plugin & favicon (256x256)
-│   └── logo.svg                             # Sumber vektor ikon
+│   ├── logo.png                             # Ikon PNG plugin & favicon (256×256)
+│   ├── logo.svg                             # Sumber vektor ikon
+│   └── showcase/                            # Render 3D nyata (Jimny 5-Door & Kursi Gamers)
 ├── rules/
 │   └── AGENTS.md                            # Aturan always-on pembacaan settings.json
 ├── sidecars/
@@ -134,12 +227,22 @@ agy-blender-demo/
 
 ---
 
-## Transparansi Teknis
+## Roadmap
 
-- Pergerakan kursor mouse di layar menggunakan Win32 `SetCursorPos` asli yang diproyeksikan langsung dari posisi objek 3D & tombol UI Blender.
-- Tampilan tombol `KEYS / MOUSE` di kiri bawah viewport adalah **overlay visual** yang tersinkronisasi dengan setiap langkah `bpy` (bukan injeksi input global `SendInput`).
-- Setiap folder demo yang dihasilkan bersifat **100% portabel**: menyertakan salinan `blender_demo_core.py`, `blender_demo_materials.py`, dan `Jalankan Demo.bat` sehingga langsung berjalan di PC Windows lain tanpa perlu menginstal plugin ini.
+- [x] Engine multi-bab `Low / Medium / High / Ultra` hingga 120+ langkah + real Edit Mode
+- [x] Panel **Blender Demo Studio** dual-mode (Sidecar + Standalone browser) dengan shortcut Desktop & auto-start
+- [x] Galeri multi-sudut Lightbox & tombol **Cek Headless** langsung dari UI Studio
+- [x] CI GitHub Actions otomatis (validasi JSON, JS, Python, PowerShell AST, & Studio API smoke test)
+- [ ] Ekspor otomatis GLB + turntable Cycles HQ opsional dari Galeri Demo Studio
+- [ ] Preset kamera sinematik tambahan & mode subtitle multi-bahasa (ID/EN) untuk perekaman YouTube
+
+---
+
+## Transparansi, Keamanan & Kontribusi
+
+- Pergerakan kursor mouse menggunakan Win32 `SetCursorPos` asli yang diproyeksikan dari koordinat 3D & tombol UI Blender; widget `KEYS / MOUSE` adalah **overlay visual** tersinkronisasi dengan langkah `bpy` (bukan injeksi input global `SendInput`).
+- Baca [SECURITY.md](./SECURITY.md) untuk detail keamanan lokal (`127.0.0.1`, proteksi path traversal), [CONTRIBUTING.md](./CONTRIBUTING.md) untuk panduan kontribusi, dan [CHANGELOG.md](./CHANGELOG.md) untuk riwayat versi.
 
 ## Lisensi
 
-[MIT](./LICENSE)
+Dirilis di bawah lisensi [MIT](./LICENSE).

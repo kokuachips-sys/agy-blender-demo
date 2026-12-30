@@ -1,0 +1,67 @@
+name: Bug Report
+description: Laporkan bug pada engine Blender demo, panel Blender Demo Studio, atau installer Windows.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Terima kasih sudah melaporkan masalah! Mohon isi detail di bawah agar cepat direproduksi & diperbaiki.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Ringkasan Masalah
+      description: Jelaskan apa yang terjadi dan apa yang seharusnya terjadi.
+      placeholder: Contoh - Kursor tidak tepat di tombol Rendered pada resolusi 1440p DPI 125%...
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Langkah Reproduksi
+      placeholder: |
+        1. Pilih preset Ultra di Blender Demo Studio
+        2. Jalankan Jalankan Demo.bat
+        3. Muncul error pada langkah ke-...
+    validations:
+      required: true
+
+  - type: input
+    id: blender-version
+    attributes:
+      label: Versi Blender
+      placeholder: Contoh - Blender 5.3.0
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: Windows, GPU & Resolusi / DPI Layar
+      placeholder: Contoh - Windows 11, RTX 3060 / GT 710, 1920x1080 (100% scaling)
+    validations:
+      required: false
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Komponen Terdampak
+      options:
+        - Core Engine (blender_demo_core.py)
+        - PBR Materials (blender_demo_materials.py)
+        - Blender Demo Studio UI / Sidecar
+        - Installer / Auto-Start / Shortcut
+        - Headless QA (run_headless_check.py)
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output Terminal / Log / Screenshot
+      description: Tempel output error atau hasil `Jalankan Demo.bat calibrate` jika ada.
+      render: shell
+    validations:
+      required: false
