@@ -15,11 +15,12 @@ import bpy
 
 def _parse_args():
     if "--" not in sys.argv:
-        raise SystemExit("Usage: blender --background --factory-startup --python run_headless_check.py -- <demo_dir> [--render-sheet]")
+        raise SystemExit("Usage: blender --background --factory-startup --python run_headless_check.py -- <demo_dir> [--render-sheet] [--export-srt]")
     args = sys.argv[sys.argv.index("--") + 1:]
     demo_dir = os.path.abspath(args[0])
     render_sheet = "--render-sheet" in args
-    return demo_dir, render_sheet
+    export_srt = "--export-srt" in args
+    return demo_dir, render_sheet, export_srt
 
 
 def _load_module(name, path):
@@ -31,7 +32,7 @@ def _load_module(name, path):
 
 
 def main():
-    demo_dir, render_sheet = _parse_args()
+    demo_dir, render_sheet, export_srt = _parse_args()
     if demo_dir not in sys.path:
         sys.path.insert(0, demo_dir)
 
@@ -58,6 +59,7 @@ def main():
     director = director_cls()
     director.move_mouse = False
     director.save_shot = None
+    director.opts["export_srt"] = False  # diekspor sekali di akhir runner bila --export-srt aktif
     director.build_timeline()
     if not director.queue:
         print("[CHECK] FAILED — timeline kosong (0 phases)!", flush=True)
@@ -66,11 +68,13 @@ def main():
     print(f"[CHECK] Running {director_cls.__name__} ({len(director.queue)} phases, core v{core.CORE_VERSION})...", flush=True)
     for i, entry in enumerate(director.queue):
         dur, on_start, on_tick = entry[0], entry[1], entry[2]
+        director._active_phase_dur = float(dur)
         if on_start:
             on_start()
         if on_tick:
             for sample_t in (0.0, 0.25, 0.5, 0.75, 1.0):
                 on_tick(sample_t)
+        director._timeline_elapsed += float(dur)
 
     # Pastikan tidak ada sisa Edit Mode, modifier sementara DemoBuild, atau mismatch jumlah langkah
     if bpy.context.mode != "OBJECT":
@@ -122,6 +126,9 @@ def main():
         out_sheet = os.path.join(demo_dir, "contact_sheet.png")
         front_axis = getattr(director, "front_axis", "-Y")
         core.render_4angle_contact_sheet(col, out_sheet, front_axis=front_axis)
+
+    if export_srt and hasattr(director, "export_subtitles"):
+        director.export_subtitles()
 
     if not report["passed"]:
         print("[CHECK] FAILED — lihat peringatan [AUDIT] di atas.", flush=True)

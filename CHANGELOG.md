@@ -2,6 +2,20 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.8.0] — 2026-12-30
+
+### Added
+- **Generator Subtitle YouTube (`.srt`) & Chapter Timestamps (`_chapters.txt`) Otomatis** (`blender_demo_core.py` + `run_headless_check.py --export-srt` + tombol **`Export SRT`** di Galeri Demo Studio): menghasilkan subtitle SubRip presisi milidetik & daftar timestamp Bab siap tempel di deskripsi YouTube sesuai `speed` aktif.
+- **Render Hero Cycles HQ (Denoised) 1-Klik** (`render_hq.py` + `POST /api/projects/render-hq` + tombol **`Render HQ`** di Galeri Demo Studio): merender `renders/hero_cycles_hq.png` (`1920×1080`, Cycles OpenImageDenoise + Adaptive Sampling + AgX) secara headless lalu langsung tampil di Lightbox Multi-Sudut.
+- **1-Klik `Update Engine Semua Demo`** (`POST /api/projects/sync-runtime`): mendeteksi proyek demo yang masih memakai `blender_demo_core.py` versi lama dan memperbarui runtime (`core`, `materials`, `Jalankan Demo.bat`) secara massal atau per-proyek tanpa menyentuh file model/render.
+- **1-Klik Self-Updater dari GitHub Releases** (`POST /api/update-apply` + tombol **`Update Sekarang`** di header Blender Demo Studio): terkunci ketat pada repositori resmi `kokuachips-sys/agy-blender-demo`, memvalidasi `plugin.json`, menjalankan `install.ps1`, dan menjaga `settings.json` tetap utuh.
+- **Kalibrasi Tombol UI 3 Lapis + Editor Visual di Blender Demo Studio** (`GET/PUT /api/calibration`, `POST /api/calibration/reset`): `DEFAULT` ← kalibrasi global PC (`~/.gemini/config/agy-blender-demo.ui_calibration.json`) ← `ui_calibration.json` lokal proyek.
+
+### Fixed
+- **ASCII-safe `Buka Pengaturan.bat`**: menghilangkan karakter em-dash yang tampil rusak di codepage default `cmd.exe`.
+- **Auto-save pengaturan sebelum seluruh aksi proyek** (`Jalankan`, `Kalibrasi`, `Cek Headless`, `Export GLB`, `Export SRT`, `Render HQ`) + teruskan flag `--lang` eksplisit saat launch.
+- **`setup-desktop-autostart.ps1 -StartNow`** kini otomatis mendeteksi dan me-restart server background bila versi `/healthz` yang sedang berjalan lebih lama dari `plugin.json`.
+
 ## [0.7.0] — 2026-12-30
 
 ### Added

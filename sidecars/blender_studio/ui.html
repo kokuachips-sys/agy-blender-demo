@@ -761,10 +761,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.7.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.8.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
+          <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.7.0 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.8.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -800,7 +801,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.7.0 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.8.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -873,7 +874,10 @@
           <h2 class="section-title">Galeri Proyek Demo Lokal</h2>
           <p class="section-desc" id="projectsFolderLabel">Memindai folder output…</p>
         </div>
-        <button class="btn btn-sm" id="btnOpenRootFromGallery" type="button">Buka Folder Output</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" id="btnSyncAllRuntime" type="button" style="display:none;">Update Engine Semua Demo</button>
+          <button class="btn btn-sm" id="btnOpenRootFromGallery" type="button">Buka Folder Output</button>
+        </div>
       </div>
       <div id="projectList"></div>
     </section>
@@ -899,6 +903,32 @@
           <tr><td><span class="kbd">ESC</span></td><td>Stop darurat kapan saja (otomatis merapikan Edit Mode &amp; modifier)</td></tr>
         </tbody>
       </table>
+    </section>
+
+    <section class="section">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">Kalibrasi Tombol UI Global (PC Ini)</h2>
+          <p class="section-desc">Berlaku otomatis untuk semua proyek demo di PC ini (jika tema/DPI Blender sedikit menggeser crosshair <code>Kalibrasi UI</code>).</p>
+        </div>
+        <span class="pill" id="calStatusPill">Default</span>
+      </div>
+      <div class="form-grid" id="calFormGrid">
+        <div class="field"><div class="field-label"><span>Shading WIREFRAME (px dari kanan)</span></div><input type="number" class="text-input" id="calWire" min="8" max="400" /></div>
+        <div class="field"><div class="field-label"><span>Shading SOLID (px dari kanan)</span></div><input type="number" class="text-input" id="calSolid" min="8" max="400" /></div>
+        <div class="field"><div class="field-label"><span>Shading MATERIAL (px dari kanan)</span></div><input type="number" class="text-input" id="calMat" min="8" max="400" /></div>
+        <div class="field"><div class="field-label"><span>Shading RENDERED (px dari kanan)</span></div><input type="number" class="text-input" id="calRen" min="8" max="400" /></div>
+        <div class="field"><div class="field-label"><span>Properties WORLD (px dari atas)</span></div><input type="number" class="text-input" id="calWorld" min="8" max="900" /></div>
+        <div class="field"><div class="field-label"><span>Properties MODIFIER (px dari atas)</span></div><input type="number" class="text-input" id="calMod" min="8" max="900" /></div>
+        <div class="field"><div class="field-label"><span>Properties MATERIAL (px dari atas)</span></div><input type="number" class="text-input" id="calPropsMat" min="8" max="900" /></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+        <div class="code-line" id="calPathLabel">—</div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm" id="btnResetCal" type="button">Reset Kalibrasi</button>
+          <button class="btn btn-primary btn-sm" id="btnSaveCal" type="button">Simpan Kalibrasi PC</button>
+        </div>
+      </div>
     </section>
 
     <section class="section">
@@ -967,6 +997,12 @@
     checkResults: new Map(),
     exportingSlugs: new Set(),
     exportResults: new Map(),
+    srtSlugs: new Set(),
+    srtResults: new Map(),
+    hqSlugs: new Set(),
+    hqResults: new Map(),
+    confirmUpdate: false,
+    calibration: null,
     previewCache: new Map(),
   };
 
@@ -1021,7 +1057,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.7.0');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.8.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1150,6 +1186,7 @@
     const base = String(relFile || '').split('/').pop().replace(/\.[^.]+$/, '').toLowerCase();
     const map = {
       contact_sheet: '4 Sudut',
+      hero_cycles_hq: 'Hero Cycles HQ',
       clay_sheet: 'Clay 4 Sudut',
       detail_front: 'Detail Depan',
       detail_rear: 'Detail Belakang',
@@ -1221,6 +1258,14 @@
   function renderProjects() {
     const list = document.getElementById('projectList');
     const projects = state.overview?.projects || [];
+    const syncAllBtn = document.getElementById('btnSyncAllRuntime');
+    const outdatedCount = projects.filter((p) => p.core_outdated).length;
+    if (outdatedCount > 0) {
+      syncAllBtn.style.display = 'inline-flex';
+      syncAllBtn.textContent = `Update Engine Semua Demo (${outdatedCount})`;
+    } else {
+      syncAllBtn.style.display = 'none';
+    }
     if (!projects.length) {
       list.innerHTML = `
         <div style="padding:20px;text-align:center;color:var(--bd-fg-muted);border:1px dashed var(--bd-card-border);border-radius:var(--r-md);">
@@ -1235,9 +1280,15 @@
       const tags = [];
       if (p.total_steps) tags.push(`<span class="pill pill-primary">${p.total_steps} langkah</span>`);
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
-      if (p.core_version) tags.push(`<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
+      if (p.core_version) {
+        tags.push(p.core_outdated
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.8.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
+      }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
       if (p.glb_size_mb != null) tags.push(`<span class="pill pill-ok">${p.glb_size_mb} MB .glb</span>`);
+      if (p.srt_file) tags.push(`<span class="pill pill-ok">SRT</span>`);
+      if (p.hq_render_file) tags.push(`<span class="pill pill-ok">Cycles HQ</span>`);
       if (p.dims_pass === true) tags.push(`<span class="pill pill-ok">DIM PASS</span>`);
 
       const confirming = state.confirmLaunchSlug === p.slug;
@@ -1255,6 +1306,10 @@
       const checkRes = state.checkResults.get(p.slug);
       const isExporting = state.exportingSlugs.has(p.slug);
       const exportRes = state.exportResults.get(p.slug);
+      const isSrt = state.srtSlugs.has(p.slug);
+      const srtRes = state.srtResults.get(p.slug);
+      const isHq = state.hqSlugs.has(p.slug);
+      const hqRes = state.hqResults.get(p.slug);
       const checkBox = checkRes ? `
         <div class="check-result ${checkRes.passed ? 'pass' : 'fail'}">
           ${checkRes.passed
@@ -1269,8 +1324,25 @@
             : `Export GLB gagal: ${escapeHtml(exportRes.error || 'Error tidak dikenal')}`}
         </div>
       ` : '';
+      const srtBox = srtRes ? `
+        <div class="check-result ${srtRes.exported ? 'pass' : 'fail'}">
+          ${srtRes.exported
+            ? `SRT &amp; YouTube Chapters OK (${srtRes.steps_count ?? '-'} langkah · ${srtRes.chapters_count ?? '-'} bab · ${srtRes.total_s ?? '-'} dtk)<br/>${escapeHtml(srtRes.srt_file)}`
+            : `Export SRT gagal: ${escapeHtml(srtRes.error || 'Error')}`}
+        </div>
+      ` : '';
+      const hqBox = hqRes ? `
+        <div class="check-result ${hqRes.rendered ? 'pass' : 'fail'}">
+          ${hqRes.rendered
+            ? `${escapeHtml(hqRes.engine || 'CYCLES')} HQ OK (${hqRes.duration_s} dtk · ${hqRes.samples} samples · ${hqRes.size_mb} MB)<br/>${escapeHtml(hqRes.file)}`
+            : `Render HQ gagal: ${escapeHtml(hqRes.error || 'Error')}`}
+        </div>
+      ` : '';
       const galleryBtn = (p.extra_renders && p.extra_renders.length > 1)
         ? `<button type="button" class="btn btn-sm" data-gallery="${escapeHtml(p.slug)}">Galeri (${p.extra_renders.length})</button>`
+        : '';
+      const syncOneBtn = p.core_outdated
+        ? `<button type="button" class="btn btn-sm" data-sync-one="${escapeHtml(p.slug)}">Update Engine</button>`
         : '';
 
       return `
@@ -1286,11 +1358,16 @@
             <div class="project-tags">${tags.join('')}</div>
             ${checkBox}
             ${exportBox}
+            ${srtBox}
+            ${hqBox}
             ${confirmBox}
             <div class="project-actions">
               <button type="button" class="btn btn-primary btn-sm" data-launch="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Jalankan Demo</button>
               <button type="button" class="btn btn-sm" data-check="${escapeHtml(p.slug)}" ${isChecking ? 'disabled' : ''}>${isChecking ? 'Memeriksa…' : 'Cek Headless'}</button>
               <button type="button" class="btn btn-sm" data-export-glb="${escapeHtml(p.slug)}" ${(isExporting || !p.blend_file) ? 'disabled' : ''}>${isExporting ? 'Mengekspor…' : 'Export GLB'}</button>
+              <button type="button" class="btn btn-sm" data-export-srt="${escapeHtml(p.slug)}" ${isSrt ? 'disabled' : ''}>${isSrt ? 'Membuat SRT…' : 'Export SRT'}</button>
+              <button type="button" class="btn btn-sm" data-render-hq="${escapeHtml(p.slug)}" ${(isHq || !p.blend_file) ? 'disabled' : ''}>${isHq ? 'Rendering HQ…' : 'Render HQ'}</button>
+              ${syncOneBtn}
               ${galleryBtn}
               <button type="button" class="btn btn-sm" data-calibrate="${escapeHtml(p.slug)}" ${p.has_bat ? '' : 'disabled'}>Kalibrasi UI</button>
               <button type="button" class="btn btn-sm" data-open="${escapeHtml(p.slug)}">Buka Folder</button>
@@ -1321,6 +1398,7 @@
         renderProjects();
         showToast('Memeriksa "' + slug + '" secara headless (diam-diam)…');
         try {
+          if (state.dirty) await saveDraft(false);
           const res = await api('/api/projects/check', 'POST', { project: slug });
           state.checkResults.set(slug, res);
           showToast(res.passed ? `Headless PASS untuk "${slug}" (${res.duration_s} dtk)` : `Headless GAGAL untuk "${slug}"`, res.passed ? 'ok' : 'err');
@@ -1342,6 +1420,7 @@
         renderProjects();
         showToast('Mengekspor "' + slug + '" ke glTF 2.0 (.glb) secara headless…');
         try {
+          if (state.dirty) await saveDraft(false);
           const res = await api('/api/projects/export-glb', 'POST', { project: slug });
           state.exportResults.set(slug, res);
           const proj = bySlug.get(slug);
@@ -1356,6 +1435,75 @@
         } finally {
           state.exportingSlugs.delete(slug);
           renderProjects();
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-export-srt]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.exportSrt;
+        if (state.srtSlugs.has(slug)) return;
+        state.srtSlugs.add(slug);
+        renderProjects();
+        showToast('Membuat subtitle .SRT & YouTube Chapters untuk "' + slug + '"…');
+        try {
+          if (state.dirty) await saveDraft(false);
+          const res = await api('/api/projects/export-srt', 'POST', { project: slug });
+          state.srtResults.set(slug, res);
+          const proj = bySlug.get(slug);
+          if (proj && res.exported) {
+            proj.srt_file = res.srt_file;
+            proj.chapters_file = res.chapters_file;
+          }
+          showToast(`SRT & Chapters selesai untuk "${slug}" (${res.steps_count} langkah)`);
+        } catch (err) {
+          state.srtResults.set(slug, { exported: false, error: err.message });
+          showToast(err.message, 'err');
+        } finally {
+          state.srtSlugs.delete(slug);
+          renderProjects();
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-render-hq]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.renderHq;
+        if (state.hqSlugs.has(slug)) return;
+        state.hqSlugs.add(slug);
+        renderProjects();
+        showToast('Merender Cycles HQ 1080p denoised untuk "' + slug + '" (diam-diam)…');
+        try {
+          if (state.dirty) await saveDraft(false);
+          const res = await api('/api/projects/render-hq', 'POST', { project: slug, samples: 48, res: '1920x1080' });
+          state.hqResults.set(slug, res);
+          const proj = bySlug.get(slug);
+          if (proj && res.rendered) {
+            proj.hq_render_file = res.file;
+            if (!proj.extra_renders.includes(res.file)) proj.extra_renders.splice(1, 0, res.file);
+            state.previewCache.delete(slug + '::' + res.file);
+          }
+          showToast(`Render HQ selesai (${res.duration_s} dtk) — lihat di Galeri Lightbox!`);
+        } catch (err) {
+          state.hqResults.set(slug, { rendered: false, error: err.message });
+          showToast(err.message, 'err');
+        } finally {
+          state.hqSlugs.delete(slug);
+          renderProjects();
+        }
+      });
+    });
+
+    list.querySelectorAll('[data-sync-one]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const slug = btn.dataset.syncOne;
+        try {
+          const res = await api('/api/projects/sync-runtime', 'POST', { project: slug });
+          state.overview.projects = res.projects;
+          renderProjects();
+          showToast(`Engine "${slug}" diperbarui ke v${res.plugin_version}!`);
+        } catch (err) {
+          showToast(err.message, 'err');
         }
       });
     });
@@ -1393,6 +1541,7 @@
       btn.addEventListener('click', async () => {
         const slug = btn.dataset.calibrate;
         try {
+          if (state.dirty) await saveDraft(false);
           await api('/api/projects/launch', 'POST', { project: slug, mode: 'calibrate' });
           showToast('Kalibrasi UI diluncurkan untuk "' + slug + '"');
         } catch (err) {
@@ -1554,10 +1703,12 @@
 
   async function checkUpdates() {
     const badge = document.getElementById('updateBadge');
+    const applyBtn = document.getElementById('btnApplyUpdate');
     try {
       const u = await api('/api/update-check', 'GET');
       if (u.offline) {
         badge.style.display = 'none';
+        applyBtn.style.display = 'none';
         return;
       }
       badge.href = u.release_url || 'https://github.com/kokuachips-sys/agy-blender-demo/releases';
@@ -1565,16 +1716,118 @@
         badge.className = 'pill pill-warn';
         badge.textContent = 'Update v' + u.latest_version + ' Tersedia';
         badge.title = 'Klik untuk membuka rilis terbaru di GitHub';
+        applyBtn.style.display = 'inline-flex';
       } else {
         badge.className = 'pill pill-ok';
         badge.textContent = 'Terbaru';
         badge.title = 'Versi Anda sudah paling baru (v' + u.latest_version + ')';
+        applyBtn.style.display = 'none';
       }
       badge.style.display = 'inline-flex';
     } catch {
       badge.style.display = 'none';
+      applyBtn.style.display = 'none';
     }
   }
+
+  document.getElementById('btnApplyUpdate').addEventListener('click', async () => {
+    const btn = document.getElementById('btnApplyUpdate');
+    if (!state.confirmUpdate) {
+      state.confirmUpdate = true;
+      btn.textContent = 'Yakin Update?';
+      setTimeout(() => {
+        if (state.confirmUpdate) {
+          state.confirmUpdate = false;
+          btn.textContent = 'Update Sekarang';
+        }
+      }, 4500);
+      return;
+    }
+    state.confirmUpdate = false;
+    btn.disabled = true;
+    btn.textContent = 'Mengunduh…';
+    try {
+      const res = await api('/api/update-apply', 'POST', {});
+      showToast(res.message || 'Update selesai!');
+      if (res.updated) {
+        setTimeout(() => location.reload(), 1800);
+      }
+    } catch (err) {
+      showToast(err.message, 'err');
+      btn.disabled = false;
+      btn.textContent = 'Update Sekarang';
+    }
+  });
+
+  document.getElementById('btnSyncAllRuntime').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/projects/sync-runtime', 'POST', { all: true });
+      state.overview.projects = res.projects;
+      renderProjects();
+      showToast(`${res.updated_count} proyek demo diperbarui ke engine v${res.plugin_version}!`);
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  });
+
+  function renderCalibration(calRes) {
+    if (!calRes || !calRes.calibration) return;
+    const c = calRes.calibration;
+    document.getElementById('calWire').value = c.shading_offsets_from_right.WIREFRAME;
+    document.getElementById('calSolid').value = c.shading_offsets_from_right.SOLID;
+    document.getElementById('calMat').value = c.shading_offsets_from_right.MATERIAL;
+    document.getElementById('calRen').value = c.shading_offsets_from_right.RENDERED;
+    document.getElementById('calWorld').value = c.props_tabs_from_top.WORLD;
+    document.getElementById('calMod').value = c.props_tabs_from_top.MODIFIER;
+    document.getElementById('calPropsMat').value = c.props_tabs_from_top.MATERIAL;
+    document.getElementById('calPathLabel').textContent = 'File kalibrasi global: ' + (calRes.calibration_path || '');
+    const pill = document.getElementById('calStatusPill');
+    pill.textContent = calRes.is_custom ? 'Kustom Aktif' : 'Default';
+    pill.className = calRes.is_custom ? 'pill pill-primary' : 'pill';
+  }
+
+  async function loadCalibration() {
+    try {
+      const res = await api('/api/calibration', 'GET');
+      state.calibration = res.calibration;
+      renderCalibration(res);
+    } catch {}
+  }
+
+  document.getElementById('btnSaveCal').addEventListener('click', async () => {
+    const payload = {
+      shading_offsets_from_right: {
+        WIREFRAME: Number(document.getElementById('calWire').value),
+        SOLID: Number(document.getElementById('calSolid').value),
+        MATERIAL: Number(document.getElementById('calMat').value),
+        RENDERED: Number(document.getElementById('calRen').value),
+      },
+      props_tabs_from_top: {
+        WORLD: Number(document.getElementById('calWorld').value),
+        MODIFIER: Number(document.getElementById('calMod').value),
+        MATERIAL: Number(document.getElementById('calPropsMat').value),
+      },
+    };
+    try {
+      const res = await api('/api/calibration', 'PUT', payload);
+      state.calibration = res.calibration;
+      renderCalibration(res);
+      showToast('Kalibrasi tombol UI global tersimpan untuk PC ini!');
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  });
+
+  document.getElementById('btnResetCal').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/calibration/reset', 'POST', {});
+      state.calibration = res.calibration;
+      renderCalibration(res);
+      showToast('Kalibrasi dikembalikan ke nilai default.');
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
+  });
 
   async function copyPresetPrompt() {
     const d = state.draft;
@@ -1606,6 +1859,7 @@
   document.getElementById('btnCopyPrompt').addEventListener('click', copyPresetPrompt);
 
   loadOverview(false);
+  loadCalibration();
   checkUpdates();
 })();
 </script>

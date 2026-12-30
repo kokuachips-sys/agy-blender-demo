@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -22,7 +23,35 @@ const HTML_PATH = path.join(__dirname, 'ui.html');
 const PLUGIN_JSON_PATH = path.join(PLUGIN_ROOT, 'plugin.json');
 const DEFAULT_SETTINGS_PATH = path.join(PLUGIN_ROOT, 'settings.default.json');
 const USER_SETTINGS_PATH = path.join(os.homedir(), '.gemini', 'config', 'agy-blender-demo.settings.json');
+const USER_CALIBRATION_PATH = path.join(os.homedir(), '.gemini', 'config', 'agy-blender-demo.ui_calibration.json');
 const DEFAULT_OUTPUT_DIR = path.join(os.homedir(), 'blender-demo');
+
+const DEFAULT_UI_CALIBRATION = {
+  shading_offsets_from_right: {
+    WIREFRAME: 96,
+    SOLID: 76,
+    MATERIAL: 58,
+    RENDERED: 38,
+  },
+  props_tab_x: 16,
+  props_tabs_from_top: {
+    TOOL: 22,
+    RENDER: 58,
+    OUTPUT: 86,
+    VIEW_LAYER: 114,
+    SCENE: 142,
+    WORLD: 198,
+    COLLECTION: 234,
+    OBJECT: 270,
+    MODIFIER: 298,
+    PARTICLE: 326,
+    PHYSICS: 354,
+    CONSTRAINT: 382,
+    DATA: 410,
+    MATERIAL: 438,
+  },
+  props_world_from_top: 198,
+};
 
 const FALLBACK_DEFAULT_SETTINGS = {
   schema_version: 1,
@@ -140,7 +169,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.7.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.8.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -489,9 +518,10 @@ function scanProjects(outputDir) {
     const renderRank = (rel) => {
       const n = path.basename(rel).toLowerCase();
       if (n === 'contact_sheet.png') return 0;
-      if (n.startsWith('detail_')) return 1;
-      if (n.includes('clay')) return 2;
-      return 3;
+      if (n === 'hero_cycles_hq.png') return 1;
+      if (n.startsWith('detail_')) return 2;
+      if (n.includes('clay')) return 3;
+      return 4;
     };
     extraRenders.sort((a, b) => (renderRank(a) - renderRank(b)) || a.localeCompare(b));
 
@@ -514,6 +544,15 @@ function scanProjects(outputDir) {
       }
     }
 
+    const srtRel = `exports/${slug}_subtitles.srt`;
+    const chaptersRel = `exports/${slug}_chapters.txt`;
+    const hasSrt = existsSync(path.join(pDir, srtRel));
+    const hasChapters = existsSync(path.join(pDir, chaptersRel));
+    const hqRel = 'renders/hero_cycles_hq.png';
+    const hasHqRender = existsSync(path.join(pDir, hqRel));
+    const currentPluginVer = String(PLUGIN_META.version || '0.8.0');
+    const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
+
     // Infer tier badge from step count
     let inferredTier = null;
     if (typeof totalSteps === 'number') {
@@ -530,11 +569,15 @@ function scanProjects(outputDir) {
       total_steps: totalSteps,
       inferred_tier: inferredTier,
       core_version: coreVersion,
+      core_outdated: coreOutdated,
       has_bat: hasBat,
       blend_file: blendFile,
       blend_size_mb: blendSizeMb,
       glb_file: glbFile,
       glb_size_mb: glbSizeMb,
+      srt_file: hasSrt ? srtRel : null,
+      chapters_file: hasChapters ? chaptersRel : null,
+      hq_render_file: hasHqRender ? hqRel : null,
       dims_pass: dimsPass,
       dims_count: dimsCount,
       preview_file: previewFile,
@@ -561,7 +604,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.7.0',
+      version: PLUGIN_META.version || '0.8.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -713,6 +756,7 @@ function handleLaunchProject(data) {
     args.push('calibrate');
   } else {
     args.push(`--speed=${settings.speed}`);
+    args.push(`--lang=${settings.language || 'id'}`);
   }
 
   const childEnv = { ...process.env };
@@ -946,7 +990,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.7.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.8.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -999,6 +1043,427 @@ async function handleUpdateCheck(force = false) {
         release_url: `https://github.com/${GITHUB_REPO_SLUG}/releases`,
       },
     };
+  }
+}
+
+function loadGlobalCalibration() {
+  const base = JSON.parse(JSON.stringify(DEFAULT_UI_CALIBRATION));
+  const saved = readJsonSafe(USER_CALIBRATION_PATH, null);
+  if (saved && typeof saved === 'object') {
+    if (saved.shading_offsets_from_right && typeof saved.shading_offsets_from_right === 'object') {
+      Object.assign(base.shading_offsets_from_right, saved.shading_offsets_from_right);
+    }
+    if (saved.props_tabs_from_top && typeof saved.props_tabs_from_top === 'object') {
+      Object.assign(base.props_tabs_from_top, saved.props_tabs_from_top);
+    }
+    if (Number.isFinite(Number(saved.props_tab_x))) base.props_tab_x = Number(saved.props_tab_x);
+    if (Number.isFinite(Number(saved.props_world_from_top))) base.props_world_from_top = Number(saved.props_world_from_top);
+  }
+  return base;
+}
+
+function sanitizeCalibration(input) {
+  const clean = JSON.parse(JSON.stringify(DEFAULT_UI_CALIBRATION));
+  const src = input && typeof input === 'object' ? input : {};
+  const clampPx = (v, lo, hi, fb) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.round(Math.min(hi, Math.max(lo, n))) : fb;
+  };
+  if (src.shading_offsets_from_right && typeof src.shading_offsets_from_right === 'object') {
+    for (const k of Object.keys(clean.shading_offsets_from_right)) {
+      if (src.shading_offsets_from_right[k] !== undefined) {
+        clean.shading_offsets_from_right[k] = clampPx(src.shading_offsets_from_right[k], 8, 400, clean.shading_offsets_from_right[k]);
+      }
+    }
+  }
+  if (src.props_tabs_from_top && typeof src.props_tabs_from_top === 'object') {
+    for (const k of Object.keys(clean.props_tabs_from_top)) {
+      if (src.props_tabs_from_top[k] !== undefined) {
+        clean.props_tabs_from_top[k] = clampPx(src.props_tabs_from_top[k], 8, 900, clean.props_tabs_from_top[k]);
+      }
+    }
+  }
+  if (src.props_tab_x !== undefined) {
+    clean.props_tab_x = clampPx(src.props_tab_x, 4, 80, clean.props_tab_x);
+  }
+  clean.props_world_from_top = clean.props_tabs_from_top.WORLD;
+  return clean;
+}
+
+function handleGetCalibration() {
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      calibration_path: USER_CALIBRATION_PATH,
+      is_custom: existsSync(USER_CALIBRATION_PATH),
+      calibration: loadGlobalCalibration(),
+      defaults: DEFAULT_UI_CALIBRATION,
+    },
+  };
+}
+
+function handlePutCalibration(data) {
+  if (!data || typeof data !== 'object') {
+    return { status: 400, body: { ok: false, error: 'Payload kalibrasi tidak valid.' } };
+  }
+  const clean = sanitizeCalibration(data);
+  mkdirSync(path.dirname(USER_CALIBRATION_PATH), { recursive: true });
+  writeFileSync(USER_CALIBRATION_PATH, JSON.stringify(clean, null, 2) + '\n', 'utf8');
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      calibration_path: USER_CALIBRATION_PATH,
+      is_custom: true,
+      calibration: clean,
+    },
+  };
+}
+
+function handleResetCalibration() {
+  try {
+    if (existsSync(USER_CALIBRATION_PATH)) unlinkSync(USER_CALIBRATION_PATH);
+  } catch {}
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      calibration_path: USER_CALIBRATION_PATH,
+      is_custom: false,
+      calibration: JSON.parse(JSON.stringify(DEFAULT_UI_CALIBRATION)),
+    },
+  };
+}
+
+function handleSyncRuntime(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const srcScripts = path.join(PLUGIN_ROOT, 'skills', 'blender-guided-demo', 'scripts');
+  const runtimeFiles = ['blender_demo_core.py', 'blender_demo_materials.py', 'Jalankan Demo.bat'];
+  for (const rf of runtimeFiles) {
+    if (!existsSync(path.join(srcScripts, rf))) {
+      return { status: 500, body: { ok: false, error: `File runtime tidak ditemukan di plugin: ${rf}` } };
+    }
+  }
+
+  let targets = [];
+  if (data && data.all === true) {
+    targets = scanProjects(outDir).map((p) => ({ slug: p.slug, dir: p.dir }));
+  } else {
+    const pDir = resolveSafeProjectDir(outDir, data?.project);
+    if (!pDir) {
+      return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+    }
+    targets = [{ slug: String(data.project).trim(), dir: pDir }];
+  }
+
+  const updated = [];
+  for (const t of targets) {
+    for (const rf of runtimeFiles) {
+      copyFileSync(path.join(srcScripts, rf), path.join(t.dir, rf));
+    }
+    updated.push(t.slug);
+  }
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      plugin_version: String(PLUGIN_META.version || '0.8.0'),
+      updated_count: updated.length,
+      updated_projects: updated,
+      projects: scanProjects(outDir),
+    },
+  };
+}
+
+const activeSrtExports = new Set();
+
+async function handleExportSrt(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const slug = String(data.project).trim();
+  if (activeSrtExports.has(slug)) {
+    return { status: 409, body: { ok: false, error: `Ekspor SRT untuk "${slug}" sedang berjalan.` } };
+  }
+
+  const blender = detectBlender(settings.blender_exe, false);
+  if (!blender.found || !blender.exe) {
+    return { status: 400, body: { ok: false, error: 'Blender tidak ditemukan. Atur lokasi blender.exe terlebih dahulu.' } };
+  }
+  const checkScript = path.join(PLUGIN_ROOT, 'skills', 'blender-guided-demo', 'scripts', 'run_headless_check.py');
+  if (!existsSync(checkScript)) {
+    return { status: 500, body: { ok: false, error: 'Script run_headless_check.py tidak ditemukan.' } };
+  }
+
+  const args = ['--background', '--factory-startup'];
+  if (settings.gpu_backend === 'opengl') {
+    args.push('--gpu-backend', 'opengl');
+  }
+  args.push('--python', checkScript, '--', pDir, '--export-srt');
+
+  activeSrtExports.add(slug);
+  const startedAt = Date.now();
+  try {
+    const runResult = await new Promise((resolve) => {
+      execFile(
+        blender.exe,
+        args,
+        {
+          cwd: pDir,
+          timeout: 150000,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        },
+        (error, stdout, stderr) => {
+          resolve({
+            exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+            stdout: String(stdout || ''),
+            stderr: String(stderr || ''),
+          });
+        },
+      );
+    });
+
+    const durationS = Math.round(((Date.now() - startedAt) / 1000) * 10) / 10;
+    const combined = `${runResult.stdout}\n${runResult.stderr}`;
+    const okLine = combined.split(/\r?\n/).find((l) => l.includes('[SRT_EXPORT] OK')) || '';
+    const srtRel = `exports/${slug}_subtitles.srt`;
+    const chapRel = `exports/${slug}_chapters.txt`;
+    const exported = runResult.exitCode === 0 && Boolean(okLine) && existsSync(path.join(pDir, srtRel));
+    if (!exported) {
+      return {
+        status: 500,
+        body: {
+          ok: false,
+          exported: false,
+          duration_s: durationS,
+          error: 'Gagal membuat subtitle SRT (pastikan core proyek sudah v0.8.0 — klik Update Engine bila perlu).',
+        },
+      };
+    }
+
+    const stepsM = okLine.match(/steps=(\d+)/);
+    const chapM = okLine.match(/chapters_count=(\d+)/);
+    const totM = okLine.match(/total_s=([0-9.]+)/);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        project: slug,
+        exported: true,
+        srt_file: srtRel,
+        chapters_file: chapRel,
+        steps_count: stepsM ? Number(stepsM[1]) : null,
+        chapters_count: chapM ? Number(chapM[1]) : null,
+        total_s: totM ? Number(totM[1]) : null,
+        duration_s: durationS,
+      },
+    };
+  } finally {
+    activeSrtExports.delete(slug);
+  }
+}
+
+const activeHqRenders = new Set();
+
+async function handleRenderHq(data) {
+  const settings = loadSettings();
+  const outDir = resolveOutputDir(settings);
+  const pDir = resolveSafeProjectDir(outDir, data?.project);
+  if (!pDir) {
+    return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
+  }
+  const slug = String(data.project).trim();
+  if (activeHqRenders.has(slug)) {
+    return { status: 409, body: { ok: false, error: `Render Cycles HQ untuk "${slug}" sedang berjalan.` } };
+  }
+
+  let blendPath = null;
+  try {
+    const f = readdirSync(pDir).find((nm) => nm.toLowerCase().endsWith('.blend'));
+    if (f) blendPath = path.join(pDir, f);
+  } catch {}
+  if (!blendPath) {
+    return { status: 404, body: { ok: false, error: 'File .blend belum tersedia. Jalankan Cek Headless terlebih dahulu.' } };
+  }
+
+  const blender = detectBlender(settings.blender_exe, false);
+  if (!blender.found || !blender.exe) {
+    return { status: 400, body: { ok: false, error: 'Blender tidak ditemukan.' } };
+  }
+  const renderScript = path.join(PLUGIN_ROOT, 'skills', 'blender-guided-demo', 'scripts', 'render_hq.py');
+  if (!existsSync(renderScript)) {
+    return { status: 500, body: { ok: false, error: 'Script render_hq.py tidak ditemukan.' } };
+  }
+
+  const samples = Math.min(256, Math.max(8, parseInt(data?.samples, 10) || 48));
+  const resStr = typeof data?.res === 'string' && /^\d{3,4}x\d{3,4}$/i.test(data.res.trim()) ? data.res.trim() : '1920x1080';
+  const relOut = 'renders/hero_cycles_hq.png';
+  const outPng = path.join(pDir, 'renders', 'hero_cycles_hq.png');
+  const args = ['--background', '--factory-startup'];
+  if (settings.gpu_backend === 'opengl') {
+    args.push('--gpu-backend', 'opengl');
+  }
+  args.push('--python', renderScript, '--', blendPath, outPng, `--samples=${samples}`, `--res=${resStr}`);
+
+  activeHqRenders.add(slug);
+  const startedAt = Date.now();
+  try {
+    const runResult = await new Promise((resolve) => {
+      execFile(
+        blender.exe,
+        args,
+        {
+          cwd: pDir,
+          timeout: 300000,
+          maxBuffer: 4 * 1024 * 1024,
+          windowsHide: true,
+        },
+        (error, stdout, stderr) => {
+          resolve({
+            exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+            stdout: String(stdout || ''),
+            stderr: String(stderr || ''),
+          });
+        },
+      );
+    });
+
+    const durationS = Math.round(((Date.now() - startedAt) / 1000) * 10) / 10;
+    const combined = `${runResult.stdout}\n${runResult.stderr}`;
+    const okLine = combined.split(/\r?\n/).find((l) => l.includes('[HQ_RENDER] OK')) || '';
+    const rendered = runResult.exitCode === 0 && Boolean(okLine) && existsSync(outPng);
+    if (!rendered) {
+      const failLine = combined.split(/\r?\n/).find((l) => l.includes('[HQ_RENDER] FAILED')) || `Exit code ${runResult.exitCode}`;
+      return { status: 500, body: { ok: false, rendered: false, duration_s: durationS, error: failLine.trim() } };
+    }
+
+    const st = statSync(outPng);
+    const sizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
+    const engM = okLine.match(/engine=([A-Z_]+)/);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        project: slug,
+        rendered: true,
+        file: relOut,
+        size_mb: sizeMb,
+        samples,
+        res: resStr,
+        engine: engM ? engM[1] : 'CYCLES',
+        duration_s: durationS,
+      },
+    };
+  } finally {
+    activeHqRenders.delete(slug);
+  }
+}
+
+let updateApplying = false;
+
+async function handleUpdateApply(data) {
+  // Keamanan ketat: tolak override repositori tidak resmi via HTTP API
+  if (data && data.repo && String(data.repo).trim() !== GITHUB_REPO_SLUG) {
+    return { status: 400, body: { ok: false, error: 'Override repositori ditolak — updater hanya mengizinkan repositori resmi.' } };
+  }
+  if (updateApplying) {
+    return { status: 409, body: { ok: false, error: 'Proses update sedang berlangsung.' } };
+  }
+
+  const chk = await handleUpdateCheck(true);
+  const info = chk.body;
+  if (info.offline) {
+    return { status: 503, body: { ok: false, error: 'Tidak dapat menghubungi GitHub saat ini (offline).' } };
+  }
+  if (!info.update_available && data?.force !== true) {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        updated: false,
+        current_version: info.current_version,
+        latest_version: info.latest_version,
+        message: `Plugin sudah berada pada versi terbaru (v${info.current_version}).`,
+      },
+    };
+  }
+
+  const tag = `v${info.latest_version}`;
+  if (!/^v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?$/.test(tag)) {
+    return { status: 400, body: { ok: false, error: `Tag rilis tidak valid: ${tag}` } };
+  }
+
+  const zipUrl = `https://github.com/${GITHUB_REPO_SLUG}/archive/refs/tags/${tag}.zip`;
+  const tmpRoot = path.join(os.tmpdir(), `agy-blender-demo-upd-${Date.now()}`);
+  const zipPath = path.join(tmpRoot, `${tag}.zip`);
+  const extractDir = path.join(tmpRoot, 'extract');
+
+  updateApplying = true;
+  try {
+    mkdirSync(extractDir, { recursive: true });
+    const res = await fetch(zipUrl, {
+      headers: { 'User-Agent': `agy-blender-demo/${info.current_version}` },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) {
+      return { status: 502, body: { ok: false, error: `Gagal mengunduh rilis ${tag} (HTTP ${res.status}).` } };
+    }
+    const ab = await res.arrayBuffer();
+    writeFileSync(zipPath, Buffer.from(ab));
+
+    // Ekstrak & verifikasi plugin.json resmi sebelum menjalankan install.ps1
+    await new Promise((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`],
+        { timeout: 60000, windowsHide: true },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+
+    const sub = readdirSync(extractDir, { withFileTypes: true }).find((d) => d.isDirectory());
+    if (!sub) {
+      return { status: 500, body: { ok: false, error: 'Arsip rilis kosong.' } };
+    }
+    const pkgDir = path.join(extractDir, sub.name);
+    const meta = readJsonSafe(path.join(pkgDir, 'plugin.json'), null);
+    const installPs1 = path.join(pkgDir, 'install.ps1');
+    if (!meta || meta.name !== 'agy-blender-demo' || !existsSync(installPs1)) {
+      return { status: 500, body: { ok: false, error: 'Validasi paket gagal — plugin.json atau install.ps1 tidak valid.' } };
+    }
+
+    await new Promise((resolve, reject) => {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', installPs1],
+        { cwd: pkgDir, timeout: 60000, windowsHide: true },
+        (err) => (err ? reject(err) : resolve()),
+      );
+    });
+
+    updateCache = { checkedAt: 0, data: null };
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        updated: true,
+        from_version: info.current_version,
+        to_version: info.latest_version,
+        message: `Berhasil diperbarui ke v${info.latest_version}! Muat ulang halaman untuk memakai tampilan terbaru.`,
+      },
+    };
+  } catch (err) {
+    return { status: 500, body: { ok: false, error: `Update gagal: ${String(err?.message || err)}` } };
+  } finally {
+    updateApplying = false;
+    try { rmSync(tmpRoot, { recursive: true, force: true }); } catch {}
   }
 }
 
@@ -1074,9 +1539,16 @@ async function startSidecarMode() {
   app.api('/api/preset', (data) => jsonRes(handleApplyPreset(data)), 'POST');
   app.api('/api/reset', () => jsonRes(handleResetSettings()), 'POST');
   app.api('/api/project-preview', (data) => jsonRes(handleProjectPreviewJson(data)), 'POST');
+  app.api('/api/calibration', () => jsonRes(handleGetCalibration()), 'GET');
+  app.api('/api/calibration', (data) => jsonRes(handlePutCalibration(data)), 'PUT');
+  app.api('/api/calibration/reset', () => jsonRes(handleResetCalibration()), 'POST');
   app.api('/api/update-check', async () => jsonRes(await handleUpdateCheck(false)), 'GET');
+  app.api('/api/update-apply', async (data) => jsonRes(await handleUpdateApply(data)), 'POST');
+  app.api('/api/projects/sync-runtime', (data) => jsonRes(handleSyncRuntime(data)), 'POST');
   app.api('/api/projects/check', async (data) => jsonRes(await handleCheckProject(data)), 'POST');
   app.api('/api/projects/export-glb', async (data) => jsonRes(await handleExportGlb(data)), 'POST');
+  app.api('/api/projects/export-srt', async (data) => jsonRes(await handleExportSrt(data)), 'POST');
+  app.api('/api/projects/render-hq', async (data) => jsonRes(await handleRenderHq(data)), 'POST');
   app.api('/api/projects/launch', (data) => jsonRes(handleLaunchProject(data)), 'POST');
   app.api('/api/projects/open-folder', (data) => jsonRes(handleOpenFolder(data)), 'POST');
 
@@ -1149,7 +1621,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.7.0',
+            version: PLUGIN_META.version || '0.8.0',
             port,
           },
         });
@@ -1214,14 +1686,35 @@ function startStandaloneHttp() {
         res.end(readFileSync(resolved.full));
         return;
       }
+      if (method === 'GET' && pathname === '/api/calibration') {
+        return sendJson(handleGetCalibration());
+      }
+      if (method === 'PUT' && pathname === '/api/calibration') {
+        return sendJson(handlePutCalibration(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/calibration/reset') {
+        return sendJson(handleResetCalibration());
+      }
       if (method === 'GET' && pathname === '/api/update-check') {
         return sendJson(await handleUpdateCheck(u.searchParams.get('force') === '1'));
+      }
+      if (method === 'POST' && pathname === '/api/update-apply') {
+        return sendJson(await handleUpdateApply(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/projects/sync-runtime') {
+        return sendJson(handleSyncRuntime(await readRequestJson(req)));
       }
       if (method === 'POST' && pathname === '/api/projects/check') {
         return sendJson(await handleCheckProject(await readRequestJson(req)));
       }
       if (method === 'POST' && pathname === '/api/projects/export-glb') {
         return sendJson(await handleExportGlb(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/projects/export-srt') {
+        return sendJson(await handleExportSrt(await readRequestJson(req)));
+      }
+      if (method === 'POST' && pathname === '/api/projects/render-hq') {
+        return sendJson(await handleRenderHq(await readRequestJson(req)));
       }
       if (method === 'POST' && pathname === '/api/projects/launch') {
         return sendJson(handleLaunchProject(await readRequestJson(req)));
@@ -1253,7 +1746,7 @@ function startStandaloneHttp() {
   server.listen(port, host, () => {
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.7.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.8.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

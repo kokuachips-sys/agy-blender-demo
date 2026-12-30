@@ -1,6 +1,6 @@
 @echo off
 setlocal DisableDelayedExpansion
-title Blender Demo Studio — Pengaturan
+title Blender Demo Studio - Pengaturan
 
 set "ROOT=%~dp0"
 set "STUDIO_JS=%ROOT%sidecars\blender_studio\main.mjs"

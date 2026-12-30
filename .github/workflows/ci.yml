@@ -95,8 +95,15 @@ jobs:
                 assert.equal(r.settings.detail_preset, 'ultra');
                 const upd = await (await fetch(base + '/api/update-check')).json();
                 assert.equal(upd.ok, true);
-                const badGlb = await fetch(base + '/api/projects/export-glb', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: '..' }) });
-                assert.equal(badGlb.status, 400);
+                const cal = await (await fetch(base + '/api/calibration')).json();
+                assert.equal(cal.ok, true);
+                assert.equal(cal.calibration.shading_offsets_from_right.RENDERED, 38);
+                const badRepo = await fetch(base + '/api/update-apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo: 'evil/fake' }) });
+                assert.equal(badRepo.status, 400);
+                for (const ep of ['/api/projects/export-glb', '/api/projects/export-srt', '/api/projects/render-hq', '/api/projects/sync-runtime']) {
+                  const bad = await fetch(base + ep, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: '..' }) });
+                  assert.equal(bad.status, 400, 'Expected 400 on path traversal for ' + ep);
+                }
                 console.log('[STUDIO API SMOKE] ALL PASSED (v' + hz.version + ')');
               } finally {
                 child.kill('SIGTERM');

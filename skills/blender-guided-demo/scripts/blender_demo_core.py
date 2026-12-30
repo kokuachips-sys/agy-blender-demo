@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.7.0 — Ultra-Detail Multi-Chapter Engine + i18n (ID/EN) + NumPy HiDPI + Quaternion Rigging:
+Versi: 0.8.0 — Ultra-Detail Engine + i18n (ID/EN) + 3-Tier Calibration + Auto YouTube SRT/Chapters + Quaternion:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.7.0"
+CORE_VERSION = "0.8.0"
 
 _I18N = {
     "id": {
@@ -150,6 +150,11 @@ def get_plugin_settings_path():
     return os.path.join(os.path.expanduser("~"), ".gemini", "config", "agy-blender-demo.settings.json")
 
 
+def get_global_calibration_path():
+    """Lokasi standar kalibrasi tombol UI global untuk PC ini (berlaku untuk semua proyek demo)."""
+    return os.path.join(os.path.expanduser("~"), ".gemini", "config", "agy-blender-demo.ui_calibration.json")
+
+
 def load_plugin_settings():
     """Baca pengaturan plugin agy-blender-demo jika tersedia (tetap 100% portabel bila file tidak ada)."""
     path = get_plugin_settings_path()
@@ -171,6 +176,7 @@ def parse_cli_options(default_speed=1.35):
         "speed": float(default_speed),
         "speed_explicit": False,
         "lang": None,
+        "export_srt": False,
         "auto_quit": False,
         "shot": None,
         "no_move_mouse": False,
@@ -204,6 +210,8 @@ def parse_cli_options(default_speed=1.35):
                 if val in ("id", "en"):
                     opts["lang"] = val
                 i += 1
+            elif a == "--export-srt":
+                opts["export_srt"] = True
             elif a == "--auto-quit":
                 opts["auto_quit"] = True
             elif a.startswith("--shot="):
@@ -241,23 +249,50 @@ def get_ui_scale():
         return 1.0
 
 
+def _merge_calibration_file(cal, path, label="override"):
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            user_cal = json.load(fh)
+        if not isinstance(user_cal, dict):
+            return False
+        for k, v in user_cal.items():
+            if isinstance(v, dict) and isinstance(cal.get(k), dict):
+                cal[k].update(v)
+            else:
+                cal[k] = v
+        print(f"[UI] Loaded {label} calibration:", path, flush=True)
+        return True
+    except Exception as exc:
+        print(f"[WARN] Failed to load {label} calibration ({path}):", exc, flush=True)
+        return False
+
+
 def load_ui_calibration(script_dir=None):
+    """3-tier UI calibration merge: DEFAULT <- global PC calibration <- project-local ui_calibration.json."""
     cal = json.loads(json.dumps(DEFAULT_UI_CALIBRATION))
+    _merge_calibration_file(cal, get_global_calibration_path(), label="global")
     if script_dir:
-        path = os.path.join(script_dir, "ui_calibration.json")
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    user_cal = json.load(fh)
-                for k, v in user_cal.items():
-                    if isinstance(v, dict) and isinstance(cal.get(k), dict):
-                        cal[k].update(v)
-                    else:
-                        cal[k] = v
-                print("[UI] Loaded calibration override:", path, flush=True)
-            except Exception as exc:
-                print("[WARN] Failed to load ui_calibration.json:", exc, flush=True)
+        _merge_calibration_file(cal, os.path.join(script_dir, "ui_calibration.json"), label="project")
     return cal
+
+
+def _fmt_srt_time(seconds):
+    ms_total = max(0, int(round(float(seconds) * 1000.0)))
+    hrs, rem = divmod(ms_total, 3600000)
+    mins, rem = divmod(rem, 60000)
+    secs, ms = divmod(rem, 1000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
+def _fmt_yt_time(seconds):
+    sec_total = max(0, int(round(float(seconds))))
+    hrs, rem = divmod(sec_total, 3600)
+    mins, secs = divmod(rem, 60)
+    if hrs > 0:
+        return f"{hrs:d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
 
 
 # ---------------------------------------------------------------------------
@@ -1735,6 +1770,10 @@ class DemoDirector:
         self.cur_start = 0.0
         self.cur_dur = 0.0
         self.cur_tick = None
+        self._timeline_elapsed = 0.0
+        self._active_phase_dur = 0.0
+        self._srt_entries = []
+        self._chapter_entries = []
         self.mouse_start = get_cursor_pos()
         self.stopped = False
 
@@ -1817,6 +1856,15 @@ class DemoDirector:
         i_val = int(idx)
         self.max_step_seen = max(self.max_step_seen, i_val)
         self.steps_seen.append(i_val)
+        t0 = float(self._timeline_elapsed)
+        dur = max(0.4, float(self._active_phase_dur or 1.5))
+        self._srt_entries.append({
+            "idx": i_val,
+            "start": t0,
+            "end": t0 + dur,
+            "desc": str(desc),
+            "shortcut": str(shortcut or ""),
+        })
         self.hud.set(
             _tr(self.lang, "step_fmt", idx=idx, total=self.total_steps),
             desc,
@@ -1835,6 +1883,12 @@ class DemoDirector:
             orig_start = on_start
 
             def _wrapped_start(c=chap, fn=orig_start):
+                self._chapter_entries.append({
+                    "start": float(self._timeline_elapsed),
+                    "idx": c[0],
+                    "total": c[1],
+                    "title": str(c[2]),
+                })
                 self.hud.set_chapter(c[0], c[1], c[2])
                 if fn:
                     fn()
@@ -2712,6 +2766,11 @@ class DemoDirector:
             pv = self.cam_state["pitch"] if pitch is None else float(pitch)
             dst = self.cam_state["dist"] if dist is None else dist
             self.set_orbit_state(tgt, yv, pv, dst)
+            if self.opts.get("export_srt"):
+                try:
+                    self.export_subtitles()
+                except Exception as exc:
+                    print("[WARN] SRT export failed:", exc, flush=True)
             if self.save_shot:
                 try:
                     bpy.ops.screen.screenshot(filepath=self.save_shot)
@@ -2720,6 +2779,50 @@ class DemoDirector:
                     print("[WARN] shot failed:", exc, flush=True)
 
         self.add_phase(hold_s, _start, scale_by_speed=False)
+
+    def export_subtitles(self, out_dir=None, slug=None):
+        """Ekspor file subtitle SubRip (.srt) & YouTube Chapter Timestamps (_chapters.txt) presisi sesuai speed aktif."""
+        target_dir = out_dir or os.path.join(self.script_dir, "exports")
+        os.makedirs(target_dir, exist_ok=True)
+        eff_slug = str(slug or os.path.basename(os.path.normpath(self.script_dir)) or "demo").strip()
+        srt_path = os.path.join(target_dir, f"{eff_slug}_subtitles.srt")
+        chap_path = os.path.join(target_dir, f"{eff_slug}_chapters.txt")
+
+        srt_blocks = []
+        for seq, item in enumerate(self._srt_entries, start=1):
+            t_start = _fmt_srt_time(item["start"])
+            t_end = _fmt_srt_time(max(item["start"] + 0.35, item["end"]))
+            step_hdr = _tr(self.lang, "step_fmt", idx=item["idx"], total=self.total_steps)
+            line1 = f"[{step_hdr}] {item['desc']}"
+            line2 = f"Shortcut: {item['shortcut']}" if item["shortcut"] else ""
+            body = f"{line1}\n{line2}" if line2 else line1
+            srt_blocks.append(f"{seq}\n{t_start} --> {t_end}\n{body}\n")
+
+        with open(srt_path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(srt_blocks))
+
+        chap_lines = ["00:00 Intro"]
+        seen_ts = {"00:00"}
+        chap_word = "Chapter" if self.lang == "en" else "Bab"
+        for ch in self._chapter_entries:
+            ts = _fmt_yt_time(ch["start"])
+            if ts in seen_ts and ch["idx"] == 1:
+                # Hindari dua timestamp 00:00 bertumpuk (syarat wajib YouTube Chapters!)
+                chap_lines[0] = f"00:00 {chap_word} {ch['idx']}: {ch['title']}"
+                continue
+            seen_ts.add(ts)
+            chap_lines.append(f"{ts} {chap_word} {ch['idx']}: {ch['title']}")
+
+        with open(chap_path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(chap_lines) + "\n")
+
+        total_s = round(float(self._timeline_elapsed), 1)
+        print(
+            f"[SRT_EXPORT] OK | srt={srt_path} | chapters={chap_path} | "
+            f"steps={len(self._srt_entries)} | chapters_count={len(chap_lines)} | total_s={total_s}",
+            flush=True,
+        )
+        return {"srt_path": srt_path, "chapters_path": chap_path, "steps_count": len(self._srt_entries), "chapters_count": len(chap_lines), "total_s": total_s}
 
     def build_timeline(self):
         raise NotImplementedError
@@ -2828,6 +2931,8 @@ class DemoDirector:
                     self.cur_tick(1.0)
                 except Exception as exc:
                     print("[ERR] tick final:", exc, flush=True)
+            if self.cur_idx >= 0:
+                self._timeline_elapsed += max(0.0, float(self._active_phase_dur))
             self.cur_idx += 1
             if self.cur_idx >= len(self.queue):
                 self.stop()
@@ -2839,6 +2944,7 @@ class DemoDirector:
             scalable = entry[3] if len(entry) >= 4 else True
             self._cur_scalable = scalable
             self.cur_dur = max(0.05, dur / self._speed_mult) if scalable else dur
+            self._active_phase_dur = self.cur_dur
             self.cur_start = now
             self.cur_tick = on_tick
             if on_start:

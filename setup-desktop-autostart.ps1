@@ -117,13 +117,34 @@ if (-not $NoAutoStart) {
     Write-Host "[OK] Auto-Start Windows dibuat: $StartupVbs" -ForegroundColor Green
 }
 
-# 5. Nyalakan layanan background sekarang jika diminta
+# 5. Nyalakan (atau restart jika versi lama) layanan background sekarang jika diminta
 if ($StartNow) {
+    $expectedVer = ""
+    $pJson = Join-Path $PluginDir "plugin.json"
+    if (Test-Path -LiteralPath $pJson) {
+        try { $expectedVer = (Get-Content -LiteralPath $pJson -Raw | ConvertFrom-Json).version } catch {}
+    }
+
     $running = $false
+    $runningVer = ""
     try {
-        $r = Invoke-WebRequest -Uri "http://127.0.0.1:24280/healthz" -UseBasicParsing -TimeoutSec 2
-        if ($r.StatusCode -eq 200) { $running = $true }
+        $r = Invoke-RestMethod -Uri "http://127.0.0.1:24280/healthz" -TimeoutSec 2
+        if ($r -and $r.ok) {
+            $running = $true
+            $runningVer = [string]$r.version
+        }
     } catch {}
+
+    if ($running -and $expectedVer -and ($runningVer -ne $expectedVer)) {
+        Write-Host "[INFO] Versi lama berjalan (v$runningVer -> v$expectedVer), me-restart server background..." -ForegroundColor Yellow
+        $stale = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -like "*blender_studio*main.mjs*" -and $_.CommandLine -like "*--standalone*" -and $_.CommandLine -notlike "*--port=*" })
+        foreach ($p in $stale) {
+            Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 350
+        $running = $false
+    }
 
     if (-not $running) {
         $argLine = '"' + $StudioJs + '" --standalone'
