@@ -775,11 +775,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.14.1</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.15.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.14.1 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.15.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -815,7 +815,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.14.1 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.15.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -1247,7 +1247,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.14.1');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.15.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1521,7 +1521,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.14.1')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.15.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -1530,7 +1530,7 @@
       if (p.hq_render_file) tags.push(`<span class="pill pill-ok">Cycles HQ</span>`);
       if (p.turntable_size_mb != null) tags.push(`<span class="pill pill-ok">${p.turntable_size_mb} MB MP4</span>`);
       if (p.zip_size_mb != null) tags.push(`<span class="pill pill-ok">${p.zip_size_mb} MB ZIP</span>`);
-      if (p.dims_pass === true) tags.push(`<span class="pill pill-ok">DIM PASS</span>`);
+      if (p.dims_pass === true) tags.push(`<span class="pill pill-ok">${p.dims_count ? `DIM ${p.dims_count}/${p.dims_count} PASS` : 'DIM PASS'}</span>`);
 
       const confirming = state.confirmLaunchSlug === p.slug;
       const confirmBox = confirming ? `
@@ -2108,10 +2108,7 @@
       state.overview.settings = res.settings;
       state.overview.resolved_output_dir = res.resolved_output_dir;
       state.overview.blender = res.blender;
-      // Bersihkan cache pratinjau lama agar thumbnail hasil re-import overwrite langsung terbarui!
-      for (const k of [...state.previewCache.keys()]) {
-        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
-      }
+      state.previewCache.clear();
       state.overview.projects = res.projects;
       state.draft = structuredClone(res.settings);
       setDirty(false);
@@ -2283,7 +2280,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.14.1'}.json`;
+      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.15.0'}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2390,10 +2387,6 @@
   document.getElementById('btnSyncAllRuntime').addEventListener('click', async () => {
     try {
       const res = await api('/api/projects/sync-runtime', 'POST', { all: true });
-      // Bersihkan cache pratinjau lama agar thumbnail hasil re-import overwrite langsung terbarui!
-      for (const k of [...state.previewCache.keys()]) {
-        if (k.startsWith(res.slug + '::')) state.previewCache.delete(k);
-      }
       state.overview.projects = res.projects;
       renderProjects();
       showToast(`${res.updated_count} proyek demo diperbarui ke engine v${res.plugin_version}!`);
@@ -2523,17 +2516,17 @@
   document.getElementById('btnRunImport').addEventListener('click', async () => {
     const blendPath = document.getElementById('impBlendPath').value.trim();
     if (!blendPath) {
-      showToast('Pilih atau tempel path file .blend terlebih dahulu.', 'err');
+      showToast('Pilih atau tempel path file model 3D terlebih dahulu.', 'err');
       return;
     }
     const btn = document.getElementById('btnRunImport');
     btn.disabled = true;
-    btn.textContent = 'Mengonversi .blend…';
+    btn.textContent = 'Mengonversi model 3D…';
     importStatusBox.style.display = 'block';
     importStatusBox.className = 'check-result';
     importStatusBox.style.background = 'var(--bd-primary-soft)';
     importStatusBox.style.color = 'var(--bd-fg)';
-    importStatusBox.textContent = 'Menganalisis objek .blend, merender contact sheet 4 sudut, dan menjalankan Cek Headless + SRT di background…';
+    importStatusBox.textContent = 'Menganalisis model 3D, merender contact sheet 4 sudut, dan menjalankan Cek Headless + SRT di background…';
     try {
       if (state.dirty) await saveDraft(false);
       const res = await api('/api/projects/import-blend', 'POST', {

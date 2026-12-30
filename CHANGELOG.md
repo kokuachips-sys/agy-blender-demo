@@ -2,6 +2,20 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.15.0] — 2026-12-30
+
+### Fixed & Hardened (10 Perbaikan dari Pengujian Langsung 6 Format 3D, Launcher & Studio Live)
+- **Dukungan Penuh `FONT` (Teks 3D) & `SURFACE` (NURBS) pada Audit & Headless QA (`blender_demo_core.py`, `run_headless_check.py`):** `audit_scene_geometry()` dan validasi `hidden_real` kini memeriksa `("MESH", "CURVE", "SURFACE", "FONT")` sehingga model logo teks 3D & permukaan NURBS lulus `Cek Headless` penuh tanpa error palsu `"Tidak ada objek tampak untuk diaudit."`.
+- **Launcher `Jalankan Demo` Kebal Karakter `&` dan `( )` (`main.mjs`):** `handleLaunchProject()` kini menjalankan `cmd.exe /d /c "Jalankan Demo.bat"` dari `cwd` proyek agar folder output yang mengandung `&`, `(`, `)`, atau spasi (seperti `OneDrive - PT A & B`) tidak lagi gagal dieksekusi oleh `cmd.exe`.
+- **Bake Transform Parent-Child Antar-MESH saat Import 3D (`import_blend_to_demo.py`):** `_preserve_armatures_and_bake_parents()` kini membake `matrix_world` seluruh parent-child non-Armature (tetap mempertahankan penuh `ARMATURE` untuk karakter rigged), mencegah child mesh mendadak menyusut/terbang saat induknya muncul di Bab terpisah atau diurutkan ulang via `Edit Bab`.
+- **Validasi Anti-Duplikat Objek di `PUT /api/projects/plan` (`main.mjs`):** menolak payload `Edit Bab` yang menduplikasi nama objek yang sama pada lebih dari satu bab/langkah dengan `HTTP 400`.
+- **Badge `DIM X/X PASS` & Judul Berkutip di Galeri (`main.mjs`, `ui.html`):** `scanProjects()` kini membaca skema resmi `core.validate_dimensions()` (`all_dimensions_pass` + `dimensions` dict → menampilkan badge `DIM 8/8 PASS`), memprioritaskan `title`/`total_steps` langsung dari `import_plan.json`, dan menggunakan `extractPyStringLiteral()` agar judul mengandung kutip (`"Rainbow 'Titan' Pro"`) tidak terpotong.
+- **Cyclorama Studio Seamless di Semua Render (`blender_demo_core.py`):** memperluas `Lantai_Studio` pada `setup_studio_stage()` ke `max(24 m, r × 42)` & `clip_end = max(1000 m, r × 140)` sehingga Contact Sheet 4 sudut, Cycles HQ, Turntable, & Live Demo bebas garis sudut lantai.
+- **Auto-Studio & Auto-Fallback GPU→CPU di `render_hq.py`:** otomatis menyiapkan kamera & studio jika file `.blend` belum punya kamera, memperluas lantai cyclorama, serta fallback otomatis ke CPU bila Cycles GPU gagal saat render.
+- **Proteksi Antrean GPU/VRAM Global + Validasi `create-sample` (`main.mjs`):** menambahkan `activeGpuRenderJob` lock (`HTTP 409`) agar 2 proses render EEVEE/Cycles berat tidak saling berebut VRAM pada GPU 2 GB (seperti GT 710), serta memverifikasi status exit & thumbnail `model_geometry.py` pada `+ Demo Contoh`.
+- **Auto `front_axis` dari `model_demo.py` & Cutaway di `render_turntable.py`:** video Turntable MP4 pada model native berarah `+Y` (seperti Suzuki Jimny 5-Door) kini otomatis dimulai dari sisi depan, dan konsisten menyembunyikan objek `_demo_cutaway`.
+- **Polish Kebersihan & Portabilitas:** mengecualikan file backup Blender (`*.blend1`, `*.blend2`) & `.tmp` saat `Export ZIP`, escape kutip tunggal pada `setup-desktop-autostart.ps1` (aman untuk nama akun seperti `O'Brien`), pembersihan cache preview `btnReset`/`btnSyncAllRuntime` + teks multi-format di `ui.html`, serta pembaruan `SECURITY.md`, `README.md`, & `SKILL.md`.
+
 ## [0.14.1] — 2026-12-30
 
 ### Fixed & Polished (Hardening dari Pengujian Fuzzing & Visual Langsung)

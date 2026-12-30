@@ -365,6 +365,7 @@ def _preserve_armatures_and_bake_parents(kept_objs):
 
     # Proses objek model dari induk ke anak agar matrix_world anak tetap konsisten
     baked_empty_parents = 0
+    baked_mesh_parents = 0
     cleared_actions = 0
     cleared_constraints = 0
     sorted_objs = sorted(kept_objs, key=_ancestor_depth)
@@ -387,17 +388,23 @@ def _preserve_armatures_and_bake_parents(kept_objs):
                 o.constraints.remove(c)
                 cleared_constraints += 1
 
-        if o.parent is not None and not is_arm_child and o.parent.name not in kept_names:
-            # Parent berupa Empty / helper di luar model -> bake matrix_world agar skala & rotasi FBX/GLB utuh!
+        if o.parent is not None and not is_arm_child:
+            # Bake matrix_world untuk semua parent non-Armature (Empty GLB/FBX maupun parent antar-MESH),
+            # agar child tidak ikut menyusut/terbang saat induk muncul di bab terpisah atau urutan diubah via Edit Bab!
+            was_model_parent = (o.parent.name in kept_names)
             o.parent = None
             o.matrix_world = world_mats[o.name]
-            baked_empty_parents += 1
+            if was_model_parent:
+                baked_mesh_parents += 1
+            else:
+                baked_empty_parents += 1
         elif not is_arm_child and (cleared_actions > 0 or cleared_constraints > 0):
             o.matrix_world = world_mats[o.name]
 
     bpy.context.view_layer.update()
     return list(armature_objs.values()), {
         "baked_empty_parents": baked_empty_parents,
+        "baked_mesh_parents": baked_mesh_parents,
         "cleared_actions": cleared_actions,
         "cleared_constraints": cleared_constraints,
     }
@@ -994,7 +1001,7 @@ def _generate_demo_script(plan):
     title_lit = json.dumps(plan.get("title", "Demo Model .blend"), ensure_ascii=False)
     header = (
         f'"""\n'
-        f'model_demo.py — Demo modeling 3D terpandu otomatis dari model 3D pengguna (agy-blender-demo v0.14.0).\n'
+        f'model_demo.py — Demo modeling 3D terpandu otomatis dari model 3D pengguna (agy-blender-demo v{core.CORE_VERSION}).\n'
         f'100% portabel: memuat geometri, tekstur packed, Armature/pose, UV, modifier & material asli (DATA/OBJECT).\n'
         f'"""\n'
         f'demo_title = {title_lit}\n'

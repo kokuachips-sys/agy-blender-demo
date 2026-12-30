@@ -162,6 +162,29 @@ jobs:
                 assert.equal(badJson.status, 400);
                 const tooBig = await fetch(base + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ p: 'A'.repeat(1100 * 1024) }) });
                 assert.equal(tooBig.status, 413);
+                // Regression tests (v0.15.0): dims badge (all_dimensions_pass), quoted title & duplicate objects rejected (400)
+                const fs = require('node:fs');
+                const os = require('node:os');
+                const path = require('node:path');
+                const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ci-proj-'));
+                try {
+                  const pDir = path.join(tmpOut, 'ci_demo');
+                  fs.mkdirSync(path.join(pDir, 'renders'), { recursive: true });
+                  fs.writeFileSync(path.join(pDir, 'model_demo.py'), 'demo_title = \x22Model \x27Quoted\x27 Pro\x22\ntotal_steps = 10\n', 'utf8');
+                  fs.writeFileSync(path.join(pDir, 'import_plan.json'), JSON.stringify({ title: 'Model \x27Quoted\x27 Pro', total_steps: 10, object_names: ['A', 'B'], chapters: [{ title: 'C1', groups: [['A']] }, { title: 'C2', groups: [['B']] }] }), 'utf8');
+                  fs.writeFileSync(path.join(pDir, 'renders', 'validation_report.json'), JSON.stringify({ all_dimensions_pass: true, dimensions: { w: { pass: true }, h: { pass: true } } }), 'utf8');
+                  const setTmp = await (await fetch(base + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ output_dir: tmpOut }) })).json();
+                  const scanned = setTmp.projects.find(x => x.slug === 'ci_demo');
+                  assert.ok(scanned, 'Expected ci_demo in projects');
+                  assert.equal(scanned.title, 'Model \x27Quoted\x27 Pro');
+                  assert.equal(scanned.dims_pass, true);
+                  assert.equal(scanned.dims_count, 2);
+                  const dupPlan = await fetch(base + '/api/projects/plan', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'ci_demo', chapters: [{ title: 'C1', groups: [['A']] }, { title: 'C2', groups: [['A', 'B']] }] }) });
+                  assert.equal(dupPlan.status, 400);
+                } finally {
+                  await fetch(base + '/api/reset', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+                  fs.rmSync(tmpOut, { recursive: true, force: true });
+                }
                 console.log('[STUDIO API SMOKE] ALL PASSED (v' + hz.version + ')');
               } finally {
                 child.kill('SIGTERM');

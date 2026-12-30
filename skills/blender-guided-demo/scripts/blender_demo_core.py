@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.14.0 — Visual Chapter Editor + Portable ZIP + Universal 3D Importer + Live Broadcast Timer HUD:
+Versi: 0.15.0 — Hardening Penuh: Audit FONT/SURFACE, Cyclorama Seamless, Parent-Child Bake & Anti-Contention:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.14.1"
+CORE_VERSION = "0.15.0"
 
 _I18N = {
     "id": {
@@ -620,7 +620,7 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
         floor_obj = bpy.data.objects.get(floor_name)
         if floor_obj is None:
             bm = bmesh.new()
-            bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=max(4.0, r * 12.0))
+            bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=max(24.0, r * 42.0))
             mesh = bpy.data.meshes.new(floor_name + "_Mesh")
             bm.to_mesh(mesh)
             bm.free()
@@ -673,7 +673,7 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
             cam_obj = bpy.data.objects.new(cam_name, cam_data)
             link_to_col(cam_obj, col_studio)
         cam_obj.data.clip_start = max(0.0005, min(0.05, r * 0.002))
-        cam_obj.data.clip_end = max(1000.0, r * 80.0)
+        cam_obj.data.clip_end = max(1000.0, r * 140.0)
         dist = recommended_orbit_distance(r, margin=1.50, fov_deg=39.6)
         cam_dir = _rotate_vec_for_front_axis((0.62, -0.70, 0.36), front_axis).normalized()
         cam_obj.location = center + cam_dir * dist
@@ -698,7 +698,7 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
     objs = [
         o for o in _iter_target_objects(targets)
         if o.name in bpy.data.objects
-        and o.type in ("MESH", "CURVE")
+        and o.type in ("MESH", "CURVE", "SURFACE", "FONT")
         and not (o.hide_render and o.hide_viewport)
     ]
     bounds = compute_bounds(objs, include_hidden=False)
@@ -748,8 +748,8 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
         me = None
         try:
             me = ev.to_mesh()
-            nv = len(me.vertices)
-            np_ = len(me.polygons)
+            nv = len(me.vertices) if me is not None else 0
+            np_ = len(me.polygons) if me is not None else 0
             total_verts += nv
             total_polys += np_
             if nv == 0 or np_ == 0:

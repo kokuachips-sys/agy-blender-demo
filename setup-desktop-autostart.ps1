@@ -59,12 +59,14 @@ if (Test-Path -LiteralPath $IcoSrc) {
 }
 
 # 1. Buat helper PowerShell (cek /healthz -> nyalakan hidden jika belum aktif -> buka browser)
+$NodeExePs  = $NodeExe.Replace("'", "''")
+$StudioJsPs = $StudioJs.Replace("'", "''")
 $openPs1Content = @"
 `$ErrorActionPreference = 'SilentlyContinue'
 `$healthUrl = 'http://127.0.0.1:24280/healthz'
 `$studioUrl = 'http://127.0.0.1:24280/'
-`$nodeExe   = '$NodeExe'
-`$studioJs  = '$StudioJs'
+`$nodeExe   = '$NodeExePs'
+`$studioJs  = '$StudioJsPs'
 
 function Test-StudioHealth {
     try {

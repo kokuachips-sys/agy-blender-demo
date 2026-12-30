@@ -9,6 +9,7 @@ Pemakaian:
 import json
 import math
 import os
+import re
 import sys
 
 import bpy
@@ -109,16 +110,28 @@ def _compute_visible_bounds():
 
 def _detect_front_yaw(blend_path, explicit_front):
     front = explicit_front
+    p_dir = os.path.dirname(blend_path)
     if front is None:
-        plan_path = os.path.join(os.path.dirname(blend_path), "import_plan.json")
+        plan_path = os.path.join(p_dir, "import_plan.json")
         if os.path.isfile(plan_path):
             try:
                 with open(plan_path, "r", encoding="utf-8") as fh:
-                    front = str(json.load(fh).get("front_axis", "-Y")).upper()
+                    v = str(json.load(fh).get("front_axis", "")).strip().upper()
+                if v in ("-Y", "+Y", "+X", "-X"):
+                    front = v
             except Exception:
-                front = "-Y"
-        else:
-            front = "-Y"
+                pass
+    if front is None:
+        demo_py = os.path.join(p_dir, "model_demo.py")
+        if os.path.isfile(demo_py):
+            try:
+                txt = open(demo_py, "r", encoding="utf-8").read(8192)
+                m = re.search(r'front_axis\s*=\s*["\']([+-][XY])["\']', txt)
+                if m:
+                    front = m.group(1).upper()
+            except Exception:
+                pass
+    front = front or "-Y"
     base_map = {"-Y": 35.0, "+Y": 145.0, "+X": 125.0, "-X": 305.0}
     return math.radians(base_map.get(front, 35.0))
 
@@ -139,7 +152,7 @@ def main():
                 obj.visible_camera = False
             except Exception:
                 pass
-        if obj.name.startswith("Cutter_"):
+        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")):
             obj.hide_render = True
             obj.hide_viewport = True
 

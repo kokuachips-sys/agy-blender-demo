@@ -170,7 +170,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.14.1' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.15.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -425,6 +425,18 @@ function findPrimaryBlendFile(pDir) {
   }
 }
 
+function extractPyStringLiteral(src, patternPrefix) {
+  const re = new RegExp(patternPrefix + '\\s*=\\s*(["\'])((?:\\\\.|(?!\\1).)*)\\1');
+  const m = src.match(re);
+  if (!m) return null;
+  const raw = m[2];
+  try {
+    return JSON.parse('"' + raw.replace(/\\'/g, "'").replace(/(?<!\\)"/g, '\\"') + '"');
+  } catch {
+    return raw.replace(/\\(["'\\])/g, '$1');
+  }
+}
+
 function scanProjects(outputDir) {
   const base = path.resolve(outputDir);
   if (!existsSync(base)) return [];
@@ -458,13 +470,20 @@ function scanProjects(outputDir) {
     const demoSrc = hasDemoPy ? readHeadText(demoPy, 20000) : '';
     const coreSrc = readHeadText(path.join(pDir, 'blender_demo_core.py'), 4096);
 
-    const stepsMatch = demoSrc.match(/total_steps\s*=\s*(\d+)/);
-    const totalSteps = stepsMatch ? Number(stepsMatch[1]) : null;
+    const planPath = path.join(pDir, 'import_plan.json');
+    const isImported = existsSync(planPath);
+    const impPlan = isImported ? readJsonSafe(planPath, null) : null;
 
-    const titleMatch = demoSrc.match(/demo_title\s*=\s*["']([^"']+)["']/)
-      || demoSrc.match(/title\s*=\s*["']([^"']+)["']/)
-      || demoSrc.match(/add_countdown\([^)]*title\s*=\s*["']([^"']+)["']/);
-    const title = titleMatch ? titleMatch[1].trim() : prettifySlug(slug);
+    const stepsMatch = demoSrc.match(/total_steps\s*=\s*(\d+)/);
+    const totalSteps = (impPlan && Number.isInteger(Number(impPlan.total_steps)) && Number(impPlan.total_steps) > 0)
+      ? Number(impPlan.total_steps)
+      : (stepsMatch ? Number(stepsMatch[1]) : null);
+
+    const extractedTitle = extractPyStringLiteral(demoSrc, 'demo_title')
+      || extractPyStringLiteral(demoSrc, 'title');
+    const title = (impPlan && typeof impPlan.title === 'string' && impPlan.title.trim())
+      ? impPlan.title.trim()
+      : (extractedTitle ? extractedTitle.trim() : prettifySlug(slug));
 
     const coreVerMatch = coreSrc.match(/CORE_VERSION\s*=\s*["']([^"']+)["']/);
     const coreVersion = coreVerMatch ? coreVerMatch[1] : null;
@@ -486,16 +505,19 @@ function scanProjects(outputDir) {
       }
     } catch {}
 
-    // Detect validation report
+    // Detect validation report (mendukung core.validate_dimensions(): all_dimensions_pass + dimensions dict)
     let dimsPass = null;
     let dimsCount = null;
     const valReportPath = path.join(pDir, 'renders', 'validation_report.json');
     if (existsSync(valReportPath)) {
       const rep = readJsonSafe(valReportPath, null);
       if (rep && typeof rep === 'object') {
-        if (typeof rep.all_passed === 'boolean') dimsPass = rep.all_passed;
+        if (typeof rep.all_dimensions_pass === 'boolean') dimsPass = rep.all_dimensions_pass;
+        else if (typeof rep.all_passed === 'boolean') dimsPass = rep.all_passed;
         else if (typeof rep.passed === 'boolean') dimsPass = rep.passed;
-        if (Array.isArray(rep.checks)) dimsCount = rep.checks.length;
+        if (rep.dimensions && typeof rep.dimensions === 'object' && !Array.isArray(rep.dimensions)) {
+          dimsCount = Object.keys(rep.dimensions).length;
+        } else if (Array.isArray(rep.checks)) dimsCount = rep.checks.length;
         else if (Array.isArray(rep.results)) dimsCount = rep.results.length;
       }
     }
@@ -585,18 +607,15 @@ function scanProjects(outputDir) {
         zipSizeMb = Math.round((st.size / (1024 * 1024)) * 100) / 100;
       } catch {}
     }
-    const planPath = path.join(pDir, 'import_plan.json');
-    const isImported = existsSync(planPath);
     let sourceFormat = null;
     if (isImported) {
-      const impPlan = readJsonSafe(planPath, null);
       if (impPlan && typeof impPlan.source_format === 'string') {
         sourceFormat = impPlan.source_format.toLowerCase();
       } else {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.14.1');
+    const currentPluginVer = String(PLUGIN_META.version || '0.15.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -656,7 +675,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.14.1',
+      version: PLUGIN_META.version || '0.15.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -800,7 +819,8 @@ function handleLaunchProject(data) {
   }
 
   const mode = data?.mode === 'calibrate' ? 'calibrate' : 'run';
-  const args = ['/c', batPath];
+  // Gunakan nama file relatif karena cwd sudah pDir — 100% aman untuk folder induk mengandung '&', '(', ')', atau spasi!
+  const args = ['/d', '/c', 'Jalankan Demo.bat'];
   if (settings.gpu_backend === 'vulkan') {
     args.push('vulkan');
   }
@@ -1040,7 +1060,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.14.1').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.15.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1220,7 +1240,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.14.1'),
+      plugin_version: String(PLUGIN_META.version || '0.15.0'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1320,6 +1340,20 @@ async function handleExportSrt(data) {
   }
 }
 
+// Proteksi kontensi GPU/VRAM: hanya 1 proses render berat EEVEE/Cycles berjalan pada satu waktu (aman di GPU 2 GB)
+let activeGpuRenderJob = null;
+
+function gpuRenderBusyResponse() {
+  if (!activeGpuRenderJob) return null;
+  return {
+    status: 409,
+    body: {
+      ok: false,
+      error: `Proses render Blender lain sedang berjalan (${activeGpuRenderJob.kind}: "${activeGpuRenderJob.slug}") — tunggu selesai agar GPU tidak macet.`,
+    },
+  };
+}
+
 const activeHqRenders = new Set();
 
 async function handleRenderHq(data) {
@@ -1333,6 +1367,8 @@ async function handleRenderHq(data) {
   if (activeHqRenders.has(slug)) {
     return { status: 409, body: { ok: false, error: `Render Cycles HQ untuk "${slug}" sedang berjalan.` } };
   }
+  const gpuBusy = gpuRenderBusyResponse();
+  if (gpuBusy) return gpuBusy;
 
   const primaryBlend = findPrimaryBlendFile(pDir);
   const blendPath = primaryBlend ? path.join(pDir, primaryBlend) : null;
@@ -1361,6 +1397,7 @@ async function handleRenderHq(data) {
   args.push('--python', renderScript, '--', blendPath, outPng, `--samples=${samples}`, `--res=${resStr}`, `--device=${devicePref}`);
 
   activeHqRenders.add(slug);
+  activeGpuRenderJob = { kind: 'Render HQ', slug, startedAt: Date.now() };
   const startedAt = Date.now();
   try {
     const runResult = await new Promise((resolve) => {
@@ -1413,6 +1450,7 @@ async function handleRenderHq(data) {
     };
   } finally {
     activeHqRenders.delete(slug);
+    if (activeGpuRenderJob?.slug === slug && activeGpuRenderJob?.kind === 'Render HQ') activeGpuRenderJob = null;
   }
 }
 
@@ -1429,6 +1467,8 @@ async function handleRenderTurntable(data) {
   if (activeTurntables.has(slug)) {
     return { status: 409, body: { ok: false, error: `Render video Turntable MP4 untuk "${slug}" sedang berjalan.` } };
   }
+  const gpuBusy = gpuRenderBusyResponse();
+  if (gpuBusy) return gpuBusy;
 
   const primaryBlend = findPrimaryBlendFile(pDir);
   const blendPath = primaryBlend ? path.join(pDir, primaryBlend) : null;
@@ -1467,6 +1507,7 @@ async function handleRenderTurntable(data) {
   );
 
   activeTurntables.add(slug);
+  activeGpuRenderJob = { kind: 'Turntable MP4', slug, startedAt: Date.now() };
   const startedAt = Date.now();
   try {
     const runResult = await new Promise((resolve) => {
@@ -1517,6 +1558,7 @@ async function handleRenderTurntable(data) {
     };
   } finally {
     activeTurntables.delete(slug);
+    if (activeGpuRenderJob?.slug === slug && activeGpuRenderJob?.kind === 'Turntable MP4') activeGpuRenderJob = null;
   }
 }
 
@@ -1558,6 +1600,8 @@ async function handleRenderSheet(data) {
   if (activeSheetRenders.has(slug)) {
     return { status: 409, body: { ok: false, error: `Render ulang thumbnail untuk "${slug}" sedang berjalan.` } };
   }
+  const gpuBusy = gpuRenderBusyResponse();
+  if (gpuBusy) return gpuBusy;
   const primaryBlend = findPrimaryBlendFile(pDir);
   const blendPath = primaryBlend ? path.join(pDir, primaryBlend) : null;
   if (!blendPath) {
@@ -1579,6 +1623,7 @@ async function handleRenderSheet(data) {
   args.push('--python', sheetScript, '--', blendPath, outPng);
 
   activeSheetRenders.add(slug);
+  activeGpuRenderJob = { kind: 'Update Thumbnail', slug, startedAt: Date.now() };
   const startedAt = Date.now();
   try {
     const runResult = await new Promise((resolve) => {
@@ -1614,6 +1659,7 @@ async function handleRenderSheet(data) {
     };
   } finally {
     activeSheetRenders.delete(slug);
+    if (activeGpuRenderJob?.slug === slug && activeGpuRenderJob?.kind === 'Update Thumbnail') activeGpuRenderJob = null;
   }
 }
 
@@ -1623,6 +1669,8 @@ async function handleCreateSampleDemo(data) {
   if (sampleBusy) {
     return { status: 409, body: { ok: false, error: 'Pembuatan demo contoh sedang berjalan.' } };
   }
+  const gpuBusy = gpuRenderBusyResponse();
+  if (gpuBusy) return gpuBusy;
   const rawSlug = typeof data?.slug === 'string' && data.slug.trim() ? data.slug.trim() : 'meja-minimalis-contoh';
   if (rawSlug === '.' || rawSlug === '..' || /[\\/:*?"<>|]/.test(rawSlug)) {
     return { status: 400, body: { ok: false, error: 'Nama folder contoh (slug) tidak valid.' } };
@@ -1666,6 +1714,7 @@ async function handleCreateSampleDemo(data) {
   }
 
   sampleBusy = true;
+  activeGpuRenderJob = { kind: 'Demo Contoh', slug, startedAt: Date.now() };
   const startedAt = Date.now();
   try {
     mkdirSync(path.join(targetDir, 'renders'), { recursive: true });
@@ -1682,14 +1731,18 @@ async function handleCreateSampleDemo(data) {
     if (settings.gpu_backend === 'opengl') baseFlags.push('--gpu-backend', 'opengl');
 
     const sheetOut = path.join(targetDir, 'renders', 'contact_sheet.png');
-    await new Promise((resolve) => {
+    const geomRes = await new Promise((resolve) => {
       execFile(
         blender.exe,
         [...baseFlags, '--python', path.join(targetDir, 'model_geometry.py'), '--', sheetOut],
         { cwd: targetDir, timeout: 150000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
-        () => resolve(),
+        (error, stdout, stderr) => resolve({
+          exitCode: error ? (typeof error.code === 'number' ? error.code : 1) : 0,
+          combined: `${stdout || ''}\n${stderr || ''}`,
+        }),
       );
     });
+    const sheetOk = geomRes.exitCode === 0 && existsSync(sheetOut);
 
     const qaRes = await new Promise((resolve) => {
       execFile(
@@ -1707,6 +1760,17 @@ async function handleCreateSampleDemo(data) {
 
     const durationS = Math.round(((Date.now() - startedAt) / 1000) * 10) / 10;
     const qaPassed = qaRes.exitCode === 0 && qaRes.combined.includes('[CHECK] ALL_PASSED!');
+    if (!qaPassed && !sheetOk) {
+      return {
+        status: 500,
+        body: {
+          ok: false,
+          created: false,
+          duration_s: durationS,
+          error: `Gagal menyiapkan demo contoh (geometry exit=${geomRes.exitCode}, qa exit=${qaRes.exitCode}).`,
+        },
+      };
+    }
     return {
       status: 200,
       body: {
@@ -1714,6 +1778,7 @@ async function handleCreateSampleDemo(data) {
         created: true,
         slug,
         title: 'Meja Minimalis (Demo Contoh)',
+        sheet_ok: sheetOk,
         qa_passed: qaPassed,
         duration_s: durationS,
         projects: scanProjects(outDir),
@@ -1721,6 +1786,7 @@ async function handleCreateSampleDemo(data) {
     };
   } finally {
     sampleBusy = false;
+    if (activeGpuRenderJob?.kind === 'Demo Contoh' && activeGpuRenderJob?.slug === slug) activeGpuRenderJob = null;
   }
 }
 
@@ -1740,7 +1806,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.14.1'),
+        plugin_version: String(PLUGIN_META.version || '0.15.0'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -1849,6 +1915,7 @@ function handlePutProjectPlan(data) {
     const validObjSet = new Set(Array.isArray(plan.object_names) ? plan.object_names : []);
     const cleanChapters = [];
     const seenObjs = new Set();
+    let duplicateObj = null;
     for (const ch of data.chapters) {
       if (!ch || !Array.isArray(ch.groups)) continue;
       const cleanTitle = String(ch.title || '').trim().slice(0, 80) || `Bab ${cleanChapters.length + 1}`;
@@ -1857,13 +1924,24 @@ function handlePutProjectPlan(data) {
         if (!Array.isArray(grp)) continue;
         const names = grp.filter((n) => typeof n === 'string' && (validObjSet.size === 0 || validObjSet.has(n)));
         if (names.length > 0) {
-          names.forEach((n) => seenObjs.add(n));
+          for (const n of names) {
+            if (seenObjs.has(n)) {
+              duplicateObj = n;
+              break;
+            }
+            seenObjs.add(n);
+          }
+          if (duplicateObj) break;
           cleanGroups.push(names);
         }
       }
+      if (duplicateObj) break;
       if (cleanGroups.length > 0) {
         cleanChapters.push({ title: cleanTitle, groups: cleanGroups });
       }
+    }
+    if (duplicateObj) {
+      return { status: 400, body: { ok: false, error: `Objek "${duplicateObj}" terduplikasi di lebih dari satu bab/langkah.` } };
     }
     if (cleanChapters.length === 0) {
       return { status: 400, body: { ok: false, error: 'Daftar bab tidak boleh kosong.' } };
@@ -1915,7 +1993,7 @@ function copyDirClean(srcDir, dstDir, skipZipName) {
   mkdirSync(dstDir, { recursive: true });
   for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
     const nm = entry.name;
-    if (nm === '__pycache__' || nm.startsWith('.source_model.tmp') || nm.endsWith('.pyc')) continue;
+    if (nm === '__pycache__' || nm.startsWith('.source_model.tmp') || nm.endsWith('.pyc') || /\.blend\d+$/i.test(nm) || /\.tmp$/i.test(nm)) continue;
     const srcPath = path.join(srcDir, nm);
     const dstPath = path.join(dstDir, nm);
     if (entry.isDirectory()) {
@@ -2204,6 +2282,8 @@ async function handleImportBlend(data) {
   if (importBusy) {
     return { status: 409, body: { ok: false, error: 'Proses import model 3D lain sedang berjalan.' } };
   }
+  const gpuBusy = gpuRenderBusyResponse();
+  if (gpuBusy) return gpuBusy;
   const rawPath = typeof data?.blend_path === 'string' ? data.blend_path.trim().replace(/^["']|["']$/g, '') : '';
   const ext = path.extname(rawPath).toLowerCase();
   if (!rawPath || !SUPPORTED_3D_EXTS.has(ext)) {
@@ -2277,6 +2357,7 @@ async function handleImportBlend(data) {
   ];
 
   importBusy = true;
+  activeGpuRenderJob = { kind: 'Import Model 3D', slug, startedAt: Date.now() };
   const startedAt = Date.now();
   try {
     const step1 = await new Promise((resolve) => {
@@ -2340,6 +2421,7 @@ async function handleImportBlend(data) {
     };
   } finally {
     importBusy = false;
+    if (activeGpuRenderJob?.kind === 'Import Model 3D' && activeGpuRenderJob?.slug === slug) activeGpuRenderJob = null;
   }
 }
 
@@ -2553,7 +2635,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.14.1',
+            version: PLUGIN_META.version || '0.15.0',
             port,
           },
         });
@@ -2769,7 +2851,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.14.1'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.15.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');
