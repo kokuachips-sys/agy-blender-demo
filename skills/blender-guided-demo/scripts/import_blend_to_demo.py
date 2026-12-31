@@ -1239,7 +1239,7 @@ import blender_demo_core as core
 import blender_demo_materials as matlib
 
 
-with open(os.path.join(SCRIPT_DIR, "import_plan.json"), "r", encoding="utf-8") as _fh:
+with open(os.path.join(SCRIPT_DIR, "import_plan.json"), "r", encoding="utf-8-sig") as _fh:
     PLAN = json.load(_fh)
 total_steps = int(PLAN.get("total_steps", total_steps))
 demo_title = str(PLAN.get("title", demo_title))

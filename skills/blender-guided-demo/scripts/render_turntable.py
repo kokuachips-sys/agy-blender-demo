@@ -141,7 +141,7 @@ def _detect_front_yaw(blend_path, explicit_front):
         plan_path = os.path.join(p_dir, "import_plan.json")
         if os.path.isfile(plan_path):
             try:
-                with open(plan_path, "r", encoding="utf-8") as fh:
+                with open(plan_path, "r", encoding="utf-8-sig") as fh:
                     v = str(json.load(fh).get("front_axis", "")).strip().upper()
                 if v in ("-Y", "+Y", "+X", "-X"):
                     front = v

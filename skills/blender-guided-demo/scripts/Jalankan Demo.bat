@@ -20,9 +20,13 @@ exit /b 1
 
 set "BLENDER_EXE="
 
-:: 0. Hormati override dari Blender Demo Studio (BLENDER_EXE_OVERRIDE) bila ada & valid
+:: 0. Hormati override dari Blender Demo Studio (BLENDER_EXE_OVERRIDE) bila ada & valid (aman untuk path file maupun folder)
 if not defined BLENDER_EXE_OVERRIDE goto :try_program_files
-if exist "%BLENDER_EXE_OVERRIDE%" (
+if exist "%BLENDER_EXE_OVERRIDE%\blender.exe" (
+    set "BLENDER_EXE=%BLENDER_EXE_OVERRIDE%\blender.exe"
+    goto :blender_found
+)
+if exist "%BLENDER_EXE_OVERRIDE%" if not exist "%BLENDER_EXE_OVERRIDE%\NUL" (
     set "BLENDER_EXE=%BLENDER_EXE_OVERRIDE%"
     goto :blender_found
 )

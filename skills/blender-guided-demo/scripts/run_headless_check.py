@@ -164,7 +164,7 @@ def main():
             # Untuk aset .blend pihak ketiga, hanya gagalkan pada kesalahan fatal (NaN, kosong, tanpa material, atau grounding bila auto_ground aktif)
             plan_auto_ground = True
             try:
-                with open(os.path.join(demo_dir, "import_plan.json"), "r", encoding="utf-8") as _pf:
+                with open(os.path.join(demo_dir, "import_plan.json"), "r", encoding="utf-8-sig") as _pf:
                     plan_auto_ground = bool(json.load(_pf).get("auto_ground", True))
             except Exception:
                 pass

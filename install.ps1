@@ -71,7 +71,9 @@ foreach ($dirName in $CopyDirs) {
     }
     if (Test-Path -LiteralPath $srcDir) {
         if (Test-Path -LiteralPath $dstDir) {
-            Copy-Item -Path (Join-Path $srcDir "*") -Destination $dstDir -Recurse -Force
+            Get-ChildItem -LiteralPath $srcDir -Force | ForEach-Object {
+                Copy-Item -LiteralPath $_.FullName -Destination $dstDir -Recurse -Force
+            }
         } else {
             Copy-Item -LiteralPath $srcDir -Destination $dstDir -Recurse -Force
         }
@@ -85,8 +87,10 @@ foreach ($fileName in $CopyFiles) {
     }
 }
 
-# Bersihkan __pycache__ jika sempat terbawa
-Get-ChildItem -LiteralPath $PluginDest -Directory -Filter "__pycache__" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+# Bersihkan __pycache__ jika sempat terbawa (aman untuk path mengandung [kurung siku])
+Get-ChildItem -LiteralPath $PluginDest -Directory -Filter "__pycache__" -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Recurse -Force
+}
 
 # Seed pengaturan global hanya jika belum ada (atau diminta -ResetSettings)
 $DefaultSettingsSrc = Join-Path $RepoRoot "settings.default.json"

@@ -43,7 +43,7 @@ def _infer_meta(blend_path, explicit_front):
     plan_path = os.path.join(p_dir, "import_plan.json")
     if os.path.isfile(plan_path):
         try:
-            with open(plan_path, "r", encoding="utf-8") as fh:
+            with open(plan_path, "r", encoding="utf-8-sig") as fh:
                 plan = json.load(fh)
             if not front and plan.get("front_axis") in ("-Y", "+Y", "+X", "-X"):
                 front = plan["front_axis"]

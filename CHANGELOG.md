@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.21.0] — 2026-12-31
+
+### Fixed & Hardened (5 Perbaikan Parent-Inverse Math, UTF-8 BOM Windows, GLB Morph Targets & Unified Locks)
+- **Matematika Eksak `matrix_parent_inverse` pada Objek Anak (`blender_demo_core.py` `v0.21.0`):** `add_scale_reveal_phase(scale_from_center=True)` dan `add_slide_assembly_phase()` kini menginvers `o.parent.matrix_world @ o.matrix_parent_inverse` secara penuh — menghilangkan lompatan/drift (`1,67 m` → `0,0000 m`) dan arah geser meleset (`2,24 m` → `0,0000 m`) pada objek anak yang di-parent melalui `Ctrl+P → Keep Transform`.
+- **Toleransi UTF-8 BOM Windows di Studio & Seluruh Skrip Python (`main.mjs`, `ui.html`, `blender_demo_core.py`, `import_blend_to_demo.py`, `render_hq.py`, `render_sheet.py`, `render_turntable.py`, `run_headless_check.py`):** membuang prefix `\uFEFF` di `readJsonSafe()` / `readRequestJson()` / impor JSON browser, serta memakai `encoding="utf-8-sig"` di semua pembaca JSON Python — mencegah reset pengaturan atau gagal baca `ui_calibration.json` / `import_plan.json` bila diedit lewat Notepad atau PowerShell `Set-Content -Encoding UTF8`.
+- **Preservasi Morph Targets / Shape Keys Saat Ekspor GLB (`export_glb.py`):** mendeteksi `has_shape_keys` pada objek terpilih dan menyetel `export_apply=(not has_armature and not has_shape_keys)` + `export_morph=True` agar Shape Keys tetap terekspor utuh (`morph_targets > 0`) meski mesh juga memiliki modifier seperti `Subsurf`/`Bevel`.
+- **Kunci Konkurensi `isProjectBusy(slug)` Seragam di Semua Endpoint Aksi Berat (`main.mjs`):** menegakkan `isProjectBusy(slug)` (`HTTP 409`) secara menyeluruh pada `handleCheckProject`, `handleExportGlb`, `handleExportSrt`, `handleRenderHq`, `handleRenderTurntable`, dan `handleRenderSheet` agar tidak ada dua pekerjaan Blender bertabrakan pada folder proyek yang sama.
+- **Hardening Skrip Windows (`install.ps1`, `Jalankan Demo.bat`):** mengganti sisa wildcard `Copy-Item -Path ...*` & piped `Remove-Item` di `install.ps1` menjadi `-LiteralPath` penuh (aman untuk path mengandung `[kurung siku]`), serta menambah auto-resolve `BLENDER_EXE_OVERRIDE\blender.exe` + guard folder `\NUL` pada `Jalankan Demo.bat`.
+
 ## [0.20.0] — 2026-12-31
 
 ### Fixed & Hardened (7 Perbaikan Blender 5.x Video-Mode, Curve/Font, Smart Filter & Studio Path Validation)

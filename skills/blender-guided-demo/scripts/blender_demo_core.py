@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.20.0 — Hardening v6: Blender 5.x IMAGE/VIDEO Guard, Curve Bevel/Taper & Font Pack, Smart Filter & Studio Validated Blender:
+Versi: 0.21.0 — Hardening v7: Parent-Inverse Exact Math, UTF-8 BOM Safe, Morph GLB & Unified Locks:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.20.0"
+CORE_VERSION = "0.21.0"
 
 _I18N = {
     "id": {
@@ -161,7 +161,7 @@ def load_plugin_settings():
     if not os.path.isfile(path):
         return {}
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8-sig") as fh:
             data = json.load(fh)
         return data if isinstance(data, dict) else {}
     except Exception:
@@ -256,7 +256,7 @@ def _merge_calibration_file(cal, path, label="override"):
     if not path or not os.path.isfile(path):
         return False
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8-sig") as fh:
             user_cal = json.load(fh)
         if not isinstance(user_cal, dict):
             return False
@@ -2277,7 +2277,7 @@ class DemoDirector:
             state["orig_loc"] = [o.location.copy() for o in objs]
             state["pivots_world"] = [compute_bounds([o], include_hidden=True)["center"] for o in objs]
             state["pivots_local"] = [
-                (o.parent.matrix_world.inverted_safe() @ pw) if o.parent is not None else pw.copy()
+                ((o.parent.matrix_world @ o.matrix_parent_inverse).inverted_safe() @ pw) if o.parent is not None else pw.copy()
                 for o, pw in zip(objs, state["pivots_world"])
             ]
             state["rot_m"] = [o.matrix_basis.to_quaternion().to_matrix() for o in objs]
@@ -2348,7 +2348,7 @@ class DemoDirector:
             state["dst"] = [o.location.copy() for o in objs]
             off_w = Vector(slide_offset)
             state["offs"] = [
-                (o.parent.matrix_world.inverted_safe().to_3x3() @ off_w) if o.parent is not None else off_w.copy()
+                ((o.parent.matrix_world @ o.matrix_parent_inverse).inverted_safe().to_3x3() @ off_w) if o.parent is not None else off_w.copy()
                 for o in objs
             ]
             state["pulsed"] = [False] * len(objs)

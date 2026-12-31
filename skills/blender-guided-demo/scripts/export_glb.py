@@ -63,6 +63,7 @@ def main():
     bpy.ops.object.select_all(action="DESELECT")
     selected_count = 0
     selected_names = set()
+    selected_objs = []
     has_armature = False
     for obj in pool:
         if obj.name in studio_names:
@@ -79,6 +80,7 @@ def main():
             obj.select_set(True)
             selected_count += 1
             selected_names.add(obj.name)
+            selected_objs.append(obj)
         except RuntimeError:
             pass
 
@@ -109,15 +111,24 @@ def main():
     if parent:
         os.makedirs(parent, exist_ok=True)
 
-    # Gunakan parameter aman lintas Blender 4.x / 5.x (jangan apply Armature modifier bila rig diekspor)
+    has_shape_keys = any(
+        o.type == "MESH"
+        and o.data is not None
+        and getattr(o.data, "shape_keys", None) is not None
+        and len(o.data.shape_keys.key_blocks) > 1
+        for o in selected_objs
+    )
+
+    # Gunakan parameter aman lintas Blender 4.x / 5.x (jangan apply modifier bila rig atau Shape Keys aktif agar morph/skin utuh!)
     op_props = set(bpy.ops.export_scene.gltf.get_rna_type().properties.keys())
     kwargs = {
         "filepath": out_glb,
         "export_format": "GLB",
         "use_selection": True,
         "export_yup": True,
-        "export_apply": (not has_armature),
+        "export_apply": (not has_armature and not has_shape_keys),
         "export_skins": has_armature,
+        "export_morph": True,
         "export_materials": "EXPORT",
         "export_cameras": False,
         "export_lights": False,
@@ -131,7 +142,7 @@ def main():
     size_bytes = os.path.getsize(out_glb)
     print(
         f"[GLB_EXPORT] OK | path={out_glb} | bytes={size_bytes} | objs={selected_count} | "
-        f"cutaway_restored={restored_cutaway} | rigged={has_armature}",
+        f"cutaway_restored={restored_cutaway} | rigged={has_armature} | morphs={has_shape_keys}",
         flush=True,
     )
 

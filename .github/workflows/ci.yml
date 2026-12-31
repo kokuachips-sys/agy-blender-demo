@@ -248,6 +248,20 @@ jobs:
                     assert.equal(bogusExeRes.blender.custom_missing, true, 'Non-Blender file must be marked custom_missing=true');
                     assert.notEqual(String(bogusExeRes.blender.exe || '').toLowerCase(), fakeFile.toLowerCase(), 'Non-Blender file must never be selected as blender.exe');
                     assert.ok(fs.readFileSync('sidecars/blender_studio/ui.html', 'utf8').includes('DIM WARN'), 'ui.html must display DIM WARN when dims_pass === false');
+                    // Regression tests (v0.21.0): UTF-8 BOM JSON read, unified isProjectBusy across all job handlers, & LiteralPath in install.ps1
+                    const bomPlan = path.join(pDir, 'import_plan.json');
+                    const origPlanBuf = fs.readFileSync(bomPlan);
+                    fs.writeFileSync(bomPlan, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), origPlanBuf]));
+                    const bomOv = await (await fetch(base + '/api/overview')).json();
+                    const bomProj = bomOv.projects.find(x => x.slug === 'ci_demo');
+                    assert.ok(bomProj && bomProj.title === dollarTitle, 'UTF-8 BOM import_plan.json must parse cleanly');
+                    const mainSrc21 = fs.readFileSync('sidecars/blender_studio/main.mjs', 'utf8');
+                    for (const fnName of ['handleCheckProject', 'handleExportGlb', 'handleExportSrt', 'handleRenderHq', 'handleRenderTurntable', 'handleRenderSheet', 'handlePutProjectPlan', 'handleExportZip', 'handleDeleteProject']) {
+                      const idx = mainSrc21.indexOf('function ' + fnName + '(');
+                      assert.ok(idx > 0 && mainSrc21.slice(idx, idx + 1200).includes('isProjectBusy('), 'Missing isProjectBusy in ' + fnName);
+                    }
+                    const instPs1 = fs.readFileSync('install.ps1', 'utf8');
+                    assert.ok(!instPs1.includes('Copy-Item -Path (Join-Path'), 'install.ps1 must use -LiteralPath instead of wildcard -Path');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }
