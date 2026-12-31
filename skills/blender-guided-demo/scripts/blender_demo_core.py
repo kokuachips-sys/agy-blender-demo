@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.18.0 — Hardening v4: Framing Eksak Vertikal/Mikro (2cm–200m), Auto-Cleanup & UI Anti-Race:
+Versi: 0.19.0 — Hardening v5: Scene/Camera/World Sanitizer, Collection-Boolean Safe, Delta-Bake & 4K/UTF-8 Studio:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.18.0"
+CORE_VERSION = "0.19.0"
 
 _I18N = {
     "id": {
@@ -916,8 +916,8 @@ def validate_dimensions(specs, out_json_path=None, meta=None):
     return summary
 
 
-def sanitize_render_scene(scene=None, cam=None):
-    """Normalkan pengaturan render scene pihak ketiga agar bebas crash border-crop, strip VSE, compositor rusak, & DOF buram."""
+def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
+    """Normalkan pengaturan render, kamera, color management, & world volume scene pihak ketiga agar bebas hitam/buram/crash."""
     sc = scene or bpy.context.scene
     rd = sc.render
     rd.use_border = False
@@ -932,12 +932,81 @@ def sanitize_render_scene(scene=None, cam=None):
         rd.film_transparent = False
     if hasattr(rd, "use_simplify"):
         rd.use_simplify = False
-    c = cam or sc.camera
-    if c is not None and getattr(c, "data", None) is not None and hasattr(c.data, "dof"):
+
+    # Pastikan output gambar/video tidak terjebak grayscale BW
+    ims = getattr(rd, "image_settings", None)
+    if ims is not None and getattr(ims, "color_mode", "RGB") == "BW":
         try:
-            c.data.dof.use_dof = False
+            ims.color_mode = "RGB"
         except Exception:
             pass
+
+    # Normalkan Color Management ekstrem (exposure=-6, gamma=3, Raw/False Color) agar tidak hitam pekat
+    if not preserve_color_mgmt and hasattr(sc, "view_settings"):
+        vs = sc.view_settings
+        try:
+            vs.exposure = 0.0
+            vs.gamma = 1.0
+            if hasattr(vs, "look"):
+                vs.look = "None"
+            cur_vt = str(getattr(vs, "view_transform", ""))
+            if cur_vt not in ("AgX", "Filmic", "Khronos PBR Neutral", "Standard"):
+                vt_items = [it.identifier for it in vs.bl_rna.properties["view_transform"].enum_items]
+                for pref in ("AgX", "Filmic", "Standard"):
+                    if pref in vt_items:
+                        vs.view_transform = pref
+                        break
+        except Exception:
+            pass
+
+    # Lepas World Volume (Volume Scatter/Absorption) agar kabut gelap .blend pihak ketiga tidak menelan studio
+    world = getattr(sc, "world", None)
+    if world is not None:
+        nt = getattr(world, "node_tree", None)
+        if nt is not None:
+            out_w = find_node_by_type(nt, "World Output", "OUTPUT_WORLD")
+            if out_w is not None:
+                vol_in = out_w.inputs.get("Volume")
+                if vol_in is not None and vol_in.is_linked:
+                    for lk in list(vol_in.links):
+                        nt.links.remove(lk)
+
+    # Normalkan kamera: lepas parent rig/constraint/action/delta/ORTHO/lens shift/DOF (tetap hormati __Turntable_Pivot__)
+    c = cam or sc.camera
+    if c is not None:
+        try:
+            if c.animation_data is not None:
+                c.animation_data_clear()
+            for con in list(getattr(c, "constraints", [])):
+                c.constraints.remove(con)
+            if c.parent is not None and c.parent.name != "__Turntable_Pivot__":
+                mw = c.matrix_world.copy()
+                c.parent = None
+                c.matrix_world = mw
+            has_delta = (
+                Vector(c.delta_location).length > 1e-6
+                or (Vector(c.delta_scale) - Vector((1.0, 1.0, 1.0))).length > 1e-6
+                or Vector(c.delta_rotation_euler).length > 1e-6
+            )
+            if has_delta:
+                mw = c.matrix_world.copy()
+                c.delta_location = (0.0, 0.0, 0.0)
+                c.delta_scale = (1.0, 1.0, 1.0)
+                c.delta_rotation_euler = (0.0, 0.0, 0.0)
+                c.delta_rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+                c.matrix_world = mw
+        except Exception:
+            pass
+        if getattr(c, "data", None) is not None:
+            try:
+                c.data.type = "PERSP"
+                c.data.shift_x = 0.0
+                c.data.shift_y = 0.0
+                c.data.sensor_fit = "AUTO"
+                if hasattr(c.data, "dof"):
+                    c.data.dof.use_dof = False
+            except Exception:
+                pass
 
 
 def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine="BLENDER_EEVEE", front_axis="-Y", margin=1.45):
@@ -2470,20 +2539,25 @@ class DemoDirector:
             exit_edit_mode()
             self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
             obj = obj_fn() if callable(obj_fn) else obj_fn
+            state["obj"] = obj
+            state["mod"] = None
+            if obj is None:
+                return
             obj.hide_viewport = False
             obj.hide_render = False
             select_only([obj])
             if focus_props_tab:
                 set_properties_tab(focus_props_tab)
-            state["obj"] = obj
             state["mod"] = obj.modifiers.get(mod_name)
             if state["mod"] is not None:
                 setattr(state["mod"], prop_name, int(round(v0)) if is_int else v0)
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
+            if state.get("obj") is None:
+                return
             e = ease_in_out(t)
-            mod = state["mod"]
+            mod = state.get("mod")
             if mod is not None:
                 val = v0 + (v1 - v0) * e
                 setattr(mod, prop_name, int(round(val)) if is_int else val)
@@ -2568,6 +2642,10 @@ class DemoDirector:
             self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn="LMB")
             obj = obj_fn() if callable(obj_fn) else obj_fn
             state["obj"] = obj
+            if obj is None:
+                state["center"] = Vector((0.0, 0.0, 0.0))
+                self.mouse_start = get_cursor_pos()
+                return
             enter_edit_mode(obj, select_mode=select_mode, select_all=(selector_fn is None), clean_modifiers=clean_modifiers)
             if selector_fn is not None:
                 m = select_mode.upper()
@@ -2585,6 +2663,10 @@ class DemoDirector:
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
+            if state.get("obj") is None:
+                if t >= 1.0:
+                    self.hud.clear_ring()
+                return
             if sweep_pts and len(sweep_pts) >= 2:
                 if t < 0.20:
                     p3 = Vector(sweep_pts[0])
@@ -2614,6 +2696,8 @@ class DemoDirector:
             self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn=mouse_btn)
             obj = obj_fn() if callable(obj_fn) else obj_fn
             state["obj"] = obj
+            if obj is None:
+                return
             obj.hide_viewport = False
             obj.hide_render = False
             select_only([obj])
@@ -2630,8 +2714,10 @@ class DemoDirector:
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
+            obj = state.get("obj")
+            if obj is None:
+                return
             e = ease_in_out(t)
-            obj = state["obj"]
             if state["mode"] == "CURVE":
                 obj.data.bevel_factor_end = max(0.01, e)
             else:
@@ -2982,13 +3068,19 @@ class DemoDirector:
         srt_path = os.path.join(target_dir, f"{eff_slug}_subtitles.srt")
         chap_path = os.path.join(target_dir, f"{eff_slug}_chapters.txt")
 
+        def _clean_sub_text(s):
+            txt = " ".join(str(s or "").replace("\r", " ").replace("\n", " ").split())
+            return txt.replace("-->", "→")
+
         srt_blocks = []
         for seq, item in enumerate(self._srt_entries, start=1):
             t_start = _fmt_srt_time(item["start"])
             t_end = _fmt_srt_time(max(item["start"] + 0.35, item["end"]))
             step_hdr = _tr(self.lang, "step_fmt", idx=item["idx"], total=self.total_steps)
-            line1 = f"[{step_hdr}] {item['desc']}"
-            line2 = f"Shortcut: {item['shortcut']}" if item["shortcut"] else ""
+            clean_desc = _clean_sub_text(item["desc"])
+            clean_sc = _clean_sub_text(item["shortcut"])
+            line1 = f"[{step_hdr}] {clean_desc}"
+            line2 = f"Shortcut: {clean_sc}" if clean_sc else ""
             body = f"{line1}\n{line2}" if line2 else line1
             srt_blocks.append(f"{seq}\n{t_start} --> {t_end}\n{body}\n")
 
@@ -2999,15 +3091,16 @@ class DemoDirector:
         last_sec = 0
         chap_word = "Chapter" if self.lang == "en" else "Bab"
         for ch in self._chapter_entries:
+            clean_title = _clean_sub_text(ch["title"]) or "Chapter"
             raw_sec = max(0, int(round(float(ch["start"]))))
             if ch["idx"] == 1 and raw_sec == 0:
-                chap_lines[0] = f"00:00 {chap_word} {ch['idx']}: {ch['title']}"
+                chap_lines[0] = f"00:00 {chap_word} {ch['idx']}: {clean_title}"
                 last_sec = 0
                 continue
             # YouTube Chapters mewajibkan timestamp naik ketat (strictly monotonic, nol duplikat detik!)
             sec = max(last_sec + 1, raw_sec)
             last_sec = sec
-            chap_lines.append(f"{_fmt_yt_time(sec)} {chap_word} {ch['idx']}: {ch['title']}")
+            chap_lines.append(f"{_fmt_yt_time(sec)} {chap_word} {ch['idx']}: {clean_title}")
 
         with open(chap_path, "w", encoding="utf-8") as fh:
             fh.write("\n".join(chap_lines) + "\n")

@@ -107,8 +107,31 @@ def _compute_visible_bounds():
     mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
     center = (mn + mx) * 0.5
     size = mx - mn
-    radius = max(0.02, size.length * 0.5)
+    radius = max(0.002, size.length * 0.5)
     return center, size, radius
+
+
+def _freeze_scene_animations():
+    """Bekukan pose/transform objek pada frame awal & bersihkan action non-turntable agar objek tidak terbang saat orbit 360°."""
+    bpy.context.view_layer.update()
+    for obj in list(bpy.data.objects):
+        if obj.name.startswith("__Turntable_"):
+            continue
+        if obj.type == "ARMATURE":
+            saved_pose = {pb.name: pb.matrix_basis.copy() for pb in obj.pose.bones} if obj.pose else {}
+            mw = obj.matrix_world.copy()
+            if obj.animation_data is not None:
+                obj.animation_data_clear()
+            obj.matrix_world = mw
+            if obj.pose and saved_pose:
+                for pb in obj.pose.bones:
+                    if pb.name in saved_pose:
+                        pb.matrix_basis = saved_pose[pb.name]
+        elif obj.animation_data is not None:
+            mw = obj.matrix_world.copy()
+            obj.animation_data_clear()
+            obj.matrix_world = mw
+    bpy.context.view_layer.update()
 
 
 def _detect_front_yaw(blend_path, explicit_front):
@@ -159,6 +182,7 @@ def main():
             obj.hide_render = True
             obj.hide_viewport = True
 
+    _freeze_scene_animations()
     center, size, radius = _compute_visible_bounds()
 
     # Fallback lampu & lantai otomatis jika .blend mentah belum memiliki pencahayaan (anti-video gelap!)
@@ -178,37 +202,40 @@ def main():
         for stg in ("floor", "key", "fill", "rim"):
             core.setup_studio_stage(targets, studio_col, stage=stg, mat_floor=floor_mat if stg == "floor" else None, front_axis=inferred_front)
 
-    # Perluas & pusatkan Lantai_Studio sementara agar garis cakrawala menghilang mulus seperti infinite cyclorama
+    start_yaw = _detect_front_yaw(blend_path, cfg["front_axis"])
+    elev = math.radians(cfg["pitch_deg"])
+    lens_mm = 50.0
+    sensor_w = 36.0
+    # Hitung jarak eksak AABB lintas 8 sudut orbit 360° (presisi untuk cincin 2 cm hingga gedung 180 m, 16:9 & 9:16!)
+    bounds_dict = {"center": center, "size": size, "radius": radius}
+    margin_eff = max(1.08, cfg["margin"] * 0.96)
+    dist = 0.03
+    for k in range(8):
+        ang = start_yaw + k * (math.tau / 8.0)
+        vdir = Vector((math.sin(ang) * math.cos(elev), -math.cos(ang) * math.cos(elev), math.sin(elev)))
+        d_k = core.recommended_camera_distance(
+            bounds_dict,
+            res=(cfg["res_x"], cfg["res_y"]),
+            view_dir=vdir,
+            margin=margin_eff,
+            lens_mm=lens_mm,
+            sensor_w=sensor_w,
+        )
+        if d_k > dist:
+            dist = d_k
+
+    # Perluas & pusatkan Lantai_Studio selaras jarak orbit agar cakrawala tetap mulus
     floor_obj = bpy.data.objects.get("Lantai_Studio")
     if floor_obj is not None and floor_obj.type == "MESH":
         bpy.context.view_layer.update()
         cur_w = max(0.01, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
-        want_w = max(48.0, radius * 60.0)
+        want_w = max(24.0, dist * 16.0, radius * 60.0)
         if cur_w < want_w:
             mult = want_w / cur_w
             floor_obj.scale.x *= mult
             floor_obj.scale.y *= mult
         floor_obj.location.x = center.x
         floor_obj.location.y = center.y
-
-    start_yaw = _detect_front_yaw(blend_path, cfg["front_axis"])
-    elev = math.radians(cfg["pitch_deg"])
-    lens_mm = 50.0
-    sensor_w = 36.0
-    # Blender sensor_fit='AUTO': sensor_width mengikat sisi terpanjang (lebar pada 16:9 landscape, tinggi pada 9:16 portrait!)
-    if cfg["res_y"] > cfg["res_x"]:
-        tan_v = (sensor_w * 0.5) / lens_mm
-        tan_h = tan_v * (float(cfg["res_x"]) / max(1.0, float(cfg["res_y"])))
-    else:
-        tan_h = (sensor_w * 0.5) / lens_mm
-        tan_v = tan_h * (float(cfg["res_y"]) / max(1.0, float(cfg["res_x"])))
-    hx, hy, hz = size.x * 0.5, size.y * 0.5, size.z * 0.5
-    r_xy = math.hypot(hx, hy)
-    proj_v = hz * math.cos(elev) + max(hx, hy) * math.sin(elev) * 0.65
-    margin_eff = max(1.05, cfg["margin"] * 0.92)
-    dist_v = (proj_v * margin_eff) / max(1e-4, tan_v)
-    dist_h = (r_xy * margin_eff) / max(1e-4, tan_h)
-    dist = max(0.30, dist_v, dist_h)
 
     # Buat pivot Empty + Kamera Turntable untuk loop 360° tanpa gimbal-lock
     pivot = bpy.data.objects.new("__Turntable_Pivot__", None)
@@ -217,9 +244,9 @@ def main():
     sc.collection.objects.link(pivot)
 
     cam_data = bpy.data.cameras.new("__Turntable_Cam__")
-    cam_data.lens = 50.0
-    cam_data.clip_start = max(0.0005, min(0.05, radius * 0.002))
-    cam_data.clip_end = max(1000.0, radius * 140.0)
+    cam_data.lens = lens_mm
+    cam_data.clip_start = max(0.0002, min(0.05, dist * 0.002))
+    cam_data.clip_end = max(1500.0, dist * 25.0)
     cam_obj = bpy.data.objects.new("__Turntable_Cam__", cam_data)
     sc.collection.objects.link(cam_obj)
 

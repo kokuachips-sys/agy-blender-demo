@@ -388,6 +388,18 @@ def _preserve_armatures_and_bake_parents(kept_objs):
                 o.constraints.remove(c)
                 cleared_constraints += 1
 
+        has_delta = (
+            Vector(o.delta_location).length > 1e-6
+            or (Vector(o.delta_scale) - Vector((1.0, 1.0, 1.0))).length > 1e-6
+            or Vector(o.delta_rotation_euler).length > 1e-6
+            or abs(o.delta_rotation_quaternion.w - 1.0) > 1e-6
+        )
+        if has_delta and not is_arm_child:
+            o.delta_location = (0.0, 0.0, 0.0)
+            o.delta_scale = (1.0, 1.0, 1.0)
+            o.delta_rotation_euler = (0.0, 0.0, 0.0)
+            o.delta_rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+
         if o.parent is not None and not is_arm_child:
             # Bake matrix_world untuk semua parent non-Armature (Empty GLB/FBX maupun parent antar-MESH),
             # agar child tidak ikut menyusut/terbang saat induk muncul di bab terpisah atau urutan diubah via Edit Bab!
@@ -398,7 +410,7 @@ def _preserve_armatures_and_bake_parents(kept_objs):
                 baked_mesh_parents += 1
             else:
                 baked_empty_parents += 1
-        elif not is_arm_child and (cleared_actions > 0 or cleared_constraints > 0):
+        elif not is_arm_child and (has_delta or cleared_actions > 0 or cleared_constraints > 0):
             o.matrix_world = world_mats[o.name]
 
     bpy.context.view_layer.update()
@@ -798,7 +810,7 @@ def _inspect_and_prepare_source_blend(cfg):
     sx = all_max_x - all_min_x
     sy = all_max_y - all_min_y
     sz = all_max_z - all_min_z
-    radius = max(0.01, math.sqrt(sx * sx + sy * sy + sz * sz) * 0.5)
+    radius = max(0.002, math.sqrt(sx * sx + sy * sy + sz * sz) * 0.5)
 
     # Case 10: Deteksi arah depan otomatis jika --front=auto
     if cfg["front_axis"] == "AUTO":
@@ -843,13 +855,31 @@ def _inspect_and_prepare_source_blend(cfg):
     mod_support_names = {s.name for s in support_mod_objs}
     keep_all_names = rec_names | arm_names | mod_support_names | {l.name for l in interior_lights}
 
-    # Bake parent eksternal pada objek support modifier & pastikan tersembunyi rapi
+    # Bake parent eksternal, delta transform, lock & constraint pada objek support modifier agar ikut tergeser presisi
     for sup in sorted(support_mod_objs, key=_ancestor_depth):
         mw_s = sup.matrix_world.copy()
+        sup.lock_location = (False, False, False)
+        sup.lock_rotation = (False, False, False)
+        sup.lock_scale = (False, False, False)
         if sup.animation_data is not None:
             sup.animation_data_clear()
+        for c in list(getattr(sup, "constraints", [])):
+            if c.type in _LOCKING_CONSTRAINT_TYPES:
+                sup.constraints.remove(c)
+        sup_has_delta = (
+            Vector(sup.delta_location).length > 1e-6
+            or (Vector(sup.delta_scale) - Vector((1.0, 1.0, 1.0))).length > 1e-6
+            or Vector(sup.delta_rotation_euler).length > 1e-6
+        )
+        if sup_has_delta:
+            sup.delta_location = (0.0, 0.0, 0.0)
+            sup.delta_scale = (1.0, 1.0, 1.0)
+            sup.delta_rotation_euler = (0.0, 0.0, 0.0)
+            sup.delta_rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
         if sup.parent is not None and sup.parent.name not in keep_all_names:
             sup.parent = None
+            sup.matrix_world = mw_s
+        elif sup_has_delta:
             sup.matrix_world = mw_s
         sup["_demo_mod_support"] = True
         sup.hide_viewport = True
@@ -1225,7 +1255,9 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                 obj.hide_render = True
                 self.armatures.append(obj)
             elif obj.name in wanted_mods:
-                core.link_to_col(obj, self.studio_col)
+                # JANGAN unlink dari koleksi referensi modifier (Boolean operand_type='COLLECTION' / GN Collection Info)!
+                if obj.name not in self.studio_col.objects:
+                    self.studio_col.objects.link(obj)
                 obj["_demo_mod_support"] = True
                 obj.hide_viewport = True
                 obj.hide_render = True

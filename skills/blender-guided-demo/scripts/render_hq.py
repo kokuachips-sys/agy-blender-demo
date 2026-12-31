@@ -147,8 +147,8 @@ def _infer_front_axis(blend_path):
     return "-Y"
 
 
-def _ensure_camera_clip_and_floor(cam, res_x, res_y):
-    """Pastikan clip kamera, framing 9:16 portrait (anti-terpotong), & cyclorama Lantai_Studio selaras ukuran model."""
+def _ensure_camera_clip_and_floor(cam, res_x, res_y, front_axis="-Y"):
+    """Pastikan clip kamera, orientasi/framing 16:9 & 9:16 (mikro s/d gedung), & cyclorama Lantai_Studio selaras ukuran model."""
     model_col = bpy.data.collections.get("Model_Utama")
     pool = list(model_col.all_objects) if model_col is not None else list(bpy.context.scene.objects)
     pts = []
@@ -165,24 +165,27 @@ def _ensure_camera_clip_and_floor(cam, res_x, res_y):
     mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
     center = (mn + mx) * 0.5
     size = mx - mn
-    r = max(0.01, size.length * 0.5)
-    cam.data.clip_start = max(0.0005, min(0.05, r * 0.002))
+    r = max(0.002, size.length * 0.5)
+    cam.data.clip_start = max(0.0002, min(0.05, r * 0.002))
     cam.data.clip_end = max(1500.0, r * 320.0)
 
-    # Pastikan model vertikal tinggi (gedung/karakter) maupun resolusi portrait 9:16 pas di dalam bingkai tanpa terpotong
+    # Pastikan kamera benar-benar menatap model & jaraknya ideal (cegah kamera nyasar / terlalu jauh / terpotong!)
+    bpy.context.view_layer.update()
     vec = cam.location - center
-    if vec.length < 1e-4:
-        vec = Vector((0.62, -0.70, 0.36))
+    cam_fwd = (cam.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
+    to_center = (-vec).normalized() if vec.length > 1e-4 else Vector((0.0, 1.0, 0.0))
+    aim_ok = (vec.length > 1e-4) and (cam_fwd.dot(to_center) >= 0.85)
+    view_dir = vec.normalized() if aim_ok else core._rotate_vec_for_front_axis((0.62, -0.70, 0.36), front_axis).normalized()
     need_dist = core.recommended_camera_distance(
         {"size": size, "center": center, "radius": r},
         res=(res_x, res_y),
-        view_dir=vec,
+        view_dir=view_dir,
         margin=1.24 if res_y > res_x else 1.18,
         lens_mm=float(getattr(cam.data, "lens", 50.0) or 50.0),
         sensor_w=float(getattr(cam.data, "sensor_width", 36.0) or 36.0),
     )
-    if vec.length < need_dist:
-        cam.location = center + vec.normalized() * need_dist
+    if (not aim_ok) or (vec.length < need_dist) or (vec.length > need_dist * 2.5):
+        cam.location = center + view_dir * need_dist
         cam.rotation_euler = (center - cam.location).to_track_quat("-Z", "Y").to_euler()
         cam.data.clip_start = max(0.0002, min(0.05, need_dist * 0.002))
         cam.data.clip_end = max(1500.0, need_dist * 25.0)
@@ -191,7 +194,7 @@ def _ensure_camera_clip_and_floor(cam, res_x, res_y):
     if floor_obj is not None and floor_obj.type == "MESH":
         bpy.context.view_layer.update()
         cur_w = max(0.01, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
-        want_w = max(240.0, r * 220.0)
+        want_w = max(24.0, r * 220.0)
         if cur_w < want_w:
             mult = want_w / cur_w
             floor_obj.scale.x *= mult
@@ -247,8 +250,8 @@ def main():
         for stg in ("floor", "key", "fill", "rim"):
             core.setup_studio_stage(targets, studio_col, stage=stg, mat_floor=floor_mat if stg == "floor" else None, front_axis=front_axis)
 
-    _ensure_camera_clip_and_floor(sc.camera, res_x, res_y)
     core.sanitize_render_scene(sc, sc.camera)
+    _ensure_camera_clip_and_floor(sc.camera, res_x, res_y, front_axis=front_axis)
 
     engine_used, dev_label = _configure_cycles(sc, samples, device_pref)
     sc.render.resolution_x = res_x

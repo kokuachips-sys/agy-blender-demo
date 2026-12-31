@@ -2,6 +2,18 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.19.0] — 2026-12-31
+
+### Fixed & Hardened (8 Perbaikan Mendalam dari Torture-Test Kamera/World, Collection-Boolean, Turntable & Studio)
+- **Preservasi Koleksi Modifier `BOOLEAN (COLLECTION)` & Geometry Nodes `Collection Info` (`import_blend_to_demo.py`):** `_load_source_objects()` pada `model_demo.py` hasil impor kini menautkan objek `support_modifiers` ke koleksi `Studio` *tanpa* melepaskannya (`unlink`) dari koleksi referensi modifier aslinya (seperti `Cutters`), sehingga lubang Boolean berbasis koleksi & node `Collection Info` tetap utuh 100% di demo maupun `*_hasil.blend`; juga membebaskan lock/constraint/delta pada support modifier sebelum auto-ground.
+- **Sanitasi Penuh Kamera, Color Management & World Volume (`blender_demo_core.py` `v0.19.0`, `render_hq.py`, `render_sheet.py`, `render_turntable.py`):** `core.sanitize_render_scene()` kini turut menormalkan `color_mode='BW'` → `'RGB'`, `view_settings` (`exposure=0`, `gamma=1`, `look='None'`, `view_transform` aman), memutus link `World Output -> Volume` (kabut gelap), serta melepas parent rig, constraint (`TRACK_TO`), action, delta, `ORTHO`, dan lens shift (`shift_x/y`) pada kamera; `render_hq.py` otomatis mengarahkan ulang kamera yang melenceng atau terlalu jauh.
+- **Framing Turntable 360° Eksak (`2 cm` – `180 m`) & Pembekuan Animasi Objek (`render_turntable.py`):** menghitung jarak orbit terburuk lintas 8 sudut 360° memakai `core.recommended_camera_distance()` (`radius >= 0.002 m`, `dist >= 0.03 m`, `Lantai_Studio` & `clip_end` dinamis) sehingga cincin mikro `2 cm` dan gedung `180 m` (16:9 maupun 9:16 Shorts) sama-sama pas di bingkai, serta membekukan pose/transform objek non-turntable pada frame awal agar objek ber-keyframe tidak terbang keluar layar saat orbit.
+- **Dialog `Pilih File…` Windows UTF-8 Penuh (`main.mjs`):** menambahkan `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` di `handlePickBlendFile()` agar path file mengandung aksen, em-dash, maupun CJK (`Café – Kursi — 模型.blend`) terbaca utuh tanpa rusak.
+- **Bake Delta Transform Saat Import 3D (`import_blend_to_demo.py`):** melipat `delta_location`, `delta_rotation_*`, dan `delta_scale` non-identitas ke `matrix_world` standar lalu mereset `delta_*`, menghilangkan pergeseran/lompatan objek saat `add_scale_reveal_phase(scale_from_center=True)`.
+- **Dukungan Preview Render Cycles HQ 4K (`35 MB`) + Pembersihan Artefak Basi Saat Overwrite (`main.mjs`):** menaikkan batas ukuran file `resolveSafePreviewFile()` dari `10 MB` ke `35 MB` + streaming `createReadStream` di `GET /api/preview` agar PNG 4K tampil mulus di Lightbox, serta menambahkan `cleanupStaleProjectArtifacts()` agar re-import `overwrite: true` (dan `+ Demo Contoh`) membersihkan `hero_cycles_hq.png`, `.glb`, `.mp4`, `.zip`, & `*_hasil.blend` milik model lama.
+- **Guard Target `None` & Sanitasi SRT / YouTube Chapters (`blender_demo_core.py` `v0.19.0`):** mencegah `AttributeError` saat `obj_fn()` mengembalikan `None` di `add_modifier_ramp_phase`, `add_tube_phase`, & `add_edit_mode_phase`, serta membersihkan karakter `\r`/`\n` dan `-->` pada `export_subtitles()` agar format `.srt` & YouTube Chapters selalu valid.
+- **Hardening Konkurensi, Kalibrasi Atomic, & Port Self-Update (`main.mjs`):** menegakkan `isProjectBusy(slug)` (`HTTP 409`) pada `PUT /api/projects/plan` & `POST /api/projects/export-zip`, menambahkan `saveCalibrationAtomic()` untuk `agy-blender-demo.ui_calibration.json`, serta meneruskan `--port` kustom saat self-update me-restart server standalone.
+
 ## [0.18.0] — 2026-12-30
 
 ### Fixed & Upgraded (5 Perbaikan Framing Ekstrem, Ketahanan Import & Polish UI)

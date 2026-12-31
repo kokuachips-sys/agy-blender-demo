@@ -171,7 +171,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.18.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.19.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -428,12 +428,12 @@ function resolveSafePreviewFile(projectDir, relFile) {
   if (!existsSync(full)) return null;
   try {
     const st = statSync(full);
-    if (!st.isFile() || st.size > 10 * 1024 * 1024) return null;
+    if (!st.isFile() || st.size > 35 * 1024 * 1024) return null;
   } catch {
     return null;
   }
   if (!isPathInsideReal(base, full, false)) return null;
-  return { full, ext };
+  return { full, ext, size: statSync(full).size };
 }
 
 function readHeadText(filePath, maxBytes = 16384) {
@@ -655,7 +655,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.18.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.19.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -715,7 +715,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.18.0',
+      version: PLUGIN_META.version || '0.19.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1107,7 +1107,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.18.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.19.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1220,13 +1220,26 @@ function handleGetCalibration() {
   };
 }
 
+function saveCalibrationAtomic(cal) {
+  const dir = path.dirname(USER_CALIBRATION_PATH);
+  mkdirSync(dir, { recursive: true });
+  const payload = JSON.stringify(cal, null, 2) + '\n';
+  const tmpPath = `${USER_CALIBRATION_PATH}.tmp.${process.pid}.${Date.now()}`;
+  writeFileSync(tmpPath, payload, 'utf8');
+  try {
+    renameSync(tmpPath, USER_CALIBRATION_PATH);
+  } catch {
+    copyFileSync(tmpPath, USER_CALIBRATION_PATH);
+    try { unlinkSync(tmpPath); } catch {}
+  }
+}
+
 function handlePutCalibration(data) {
   if (!data || typeof data !== 'object') {
     return { status: 400, body: { ok: false, error: 'Payload kalibrasi tidak valid.' } };
   }
   const clean = sanitizeCalibration(data, loadGlobalCalibration());
-  mkdirSync(path.dirname(USER_CALIBRATION_PATH), { recursive: true });
-  writeFileSync(USER_CALIBRATION_PATH, JSON.stringify(clean, null, 2) + '\n', 'utf8');
+  saveCalibrationAtomic(clean);
   return {
     status: 200,
     body: {
@@ -1288,7 +1301,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.18.0'),
+      plugin_version: String(PLUGIN_META.version || '0.19.0'),
       updated_count: updated.length,
       updated_projects: updated,
       projects: scanProjects(outDir),
@@ -1714,6 +1727,40 @@ async function handleRenderSheet(data) {
   }
 }
 
+function cleanupStaleProjectArtifacts(targetDir, slug) {
+  // Bersihkan artefak turunan model lama saat overwrite=true agar tidak bercampur dengan model baru
+  const staleFiles = [
+    path.join(targetDir, 'renders', 'hero_cycles_hq.png'),
+    path.join(targetDir, 'renders', 'clay_sheet.png'),
+    path.join(targetDir, 'renders', 'validation_report.json'),
+    path.join(targetDir, 'exports', `${slug}.glb`),
+    path.join(targetDir, 'exports', `${slug}_turntable.mp4`),
+    path.join(targetDir, 'exports', `${slug}_portable.zip`),
+    path.join(targetDir, 'exports', `${slug}_subtitles.srt`),
+    path.join(targetDir, 'exports', `${slug}_chapters.txt`),
+  ];
+  for (const fp of staleFiles) {
+    try { if (existsSync(fp)) unlinkSync(fp); } catch {}
+  }
+  const rendersDir = path.join(targetDir, 'renders');
+  if (existsSync(rendersDir)) {
+    try {
+      for (const f of readdirSync(rendersDir)) {
+        if (/^detail_.*\.(png|jpg|jpeg|webp)$/i.test(f)) {
+          try { unlinkSync(path.join(rendersDir, f)); } catch {}
+        }
+      }
+    } catch {}
+  }
+  try {
+    for (const f of readdirSync(targetDir)) {
+      if (/_hasil\.blend\d*$/i.test(f)) {
+        try { unlinkSync(path.join(targetDir, f)); } catch {}
+      }
+    }
+  } catch {}
+}
+
 let sampleBusy = false;
 
 async function handleCreateSampleDemo(data) {
@@ -1775,6 +1822,7 @@ async function handleCreateSampleDemo(data) {
   activeGpuRenderJob = { kind: 'Demo Contoh', slug, startedAt: Date.now() };
   const startedAt = Date.now();
   try {
+    if (existedBefore) cleanupStaleProjectArtifacts(targetDir, slug);
     mkdirSync(path.join(targetDir, 'renders'), { recursive: true });
     for (const rf of ['blender_demo_core.py', 'blender_demo_materials.py', 'Jalankan Demo.bat']) {
       copyFileSync(path.join(scriptsDir, rf), path.join(targetDir, rf));
@@ -1867,7 +1915,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.18.0'),
+        plugin_version: String(PLUGIN_META.version || '0.19.0'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -1906,8 +1954,7 @@ function handleImportConfig(data) {
   let savedCal = loadGlobalCalibration();
   if (src.ui_calibration && typeof src.ui_calibration === 'object') {
     savedCal = sanitizeCalibration(src.ui_calibration);
-    mkdirSync(path.dirname(USER_CALIBRATION_PATH), { recursive: true });
-    writeFileSync(USER_CALIBRATION_PATH, JSON.stringify(savedCal, null, 2) + '\n', 'utf8');
+    saveCalibrationAtomic(savedCal);
   }
   const resolvedOutputDir = resolveOutputDir(savedSettings);
   return {
@@ -1950,6 +1997,9 @@ function handlePutProjectPlan(data) {
     return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
   }
   const slug = String(data.project).trim();
+  if (isProjectBusy(slug)) {
+    return { status: 409, body: { ok: false, error: `Proyek "${slug}" sedang diproses — tunggu selesai sebelum mengubah urutan bab.` } };
+  }
   const planPath = path.join(pDir, 'import_plan.json');
   if (!existsSync(planPath) || !isPathInsideReal(pDir, planPath, false)) {
     return { status: 404, body: { ok: false, error: 'File import_plan.json tidak ditemukan.' } };
@@ -2083,8 +2133,8 @@ async function handleExportZip(data) {
     return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
   }
   const slug = String(data.project).trim();
-  if (activeZipExports.has(slug)) {
-    return { status: 409, body: { ok: false, error: `Ekspor ZIP untuk "${slug}" sedang berjalan.` } };
+  if (isProjectBusy(slug)) {
+    return { status: 409, body: { ok: false, error: `Proyek "${slug}" sedang diproses — tunggu selesai sebelum mengemas ZIP.` } };
   }
 
   const zipName = `${slug}_portable.zip`;
@@ -2293,7 +2343,9 @@ async function handleUpdateApply(data) {
       const installedMain = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'agy-blender-demo', 'sidecars', 'blender_studio', 'main.mjs');
       const nodeEsc = process.execPath.replace(/'/g, "''");
       const mainEsc = installedMain.replace(/'/g, "''");
-      const restartCmd = `Start-Sleep -Milliseconds 650; Stop-Process -Id ${process.pid} -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 350; $c = '"${nodeEsc}" "${mainEsc}" --standalone'; try { $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $c } -ErrorAction Stop; if ($r.ReturnValue -ne 0) { throw 'wmi' } } catch { Start-Process -FilePath '${nodeEsc}' -ArgumentList '"${mainEsc}" --standalone' -WindowStyle Hidden }`;
+      const activePort = parsePort();
+      const portArg = activePort !== 24280 ? ` --port=${activePort}` : '';
+      const restartCmd = `Start-Sleep -Milliseconds 650; Stop-Process -Id ${process.pid} -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 350; $c = '"${nodeEsc}" "${mainEsc}" --standalone${portArg}'; try { $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $c } -ErrorAction Stop; if ($r.ReturnValue -ne 0) { throw 'wmi' } } catch { Start-Process -FilePath '${nodeEsc}' -ArgumentList '"${mainEsc}" --standalone${portArg}' -WindowStyle Hidden }`;
       try {
         const helper = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', restartCmd], {
           detached: true,
@@ -2330,6 +2382,7 @@ const SUPPORTED_3D_EXTS = new Set(['.blend', '.glb', '.gltf', '.fbx', '.obj', '.
 async function handlePickBlendFile() {
   try {
     const psCmd = [
+      '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
       'Add-Type -AssemblyName System.Windows.Forms',
       '$top = New-Object System.Windows.Forms.Form',
       '$top.TopMost = $true',
@@ -2473,6 +2526,9 @@ async function handleImportBlend(data) {
       }
       const failLine = step1.combined.split(/\r?\n/).find((l) => l.includes('[IMPORT_BLEND] FAILED')) || `Exit code ${step1.exitCode}`;
       return { status: 500, body: { ok: false, error: failLine.trim() } };
+    }
+    if (existedBefore) {
+      cleanupStaleProjectArtifacts(targetDir, slug);
     }
 
     // Verifikasi otomatis headless + buat <slug>_hasil.blend + subtitle SRT & YouTube Chapters!
@@ -2742,7 +2798,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.18.0',
+            version: PLUGIN_META.version || '0.19.0',
             port,
           },
         });
@@ -2862,8 +2918,14 @@ function startStandaloneHttp() {
         const resolved = resolveSafePreviewFile(pDir, u.searchParams.get('file') || 'renders/contact_sheet.png');
         if (!resolved) return sendJson({ status: 404, body: { ok: false, error: 'Preview not found' } });
         const mimeMap = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
-        res.writeHead(200, { 'Content-Type': mimeMap[resolved.ext] || 'image/png', 'Cache-Control': 'no-cache' });
-        res.end(readFileSync(resolved.full));
+        res.writeHead(200, {
+          'Content-Type': mimeMap[resolved.ext] || 'image/png',
+          'Content-Length': resolved.size,
+          'Cache-Control': 'no-cache',
+        });
+        const stream = createReadStream(resolved.full);
+        stream.on('error', () => { try { res.end(); } catch {} });
+        stream.pipe(res);
         return;
       }
       if (method === 'GET' && pathname === '/api/calibration') {
@@ -2968,7 +3030,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.18.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.19.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

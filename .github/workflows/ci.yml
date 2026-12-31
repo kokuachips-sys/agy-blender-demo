@@ -228,6 +228,17 @@ jobs:
                     assert.equal(explCon.status, 400, 'Explicit reserved slug must stay 400');
                     const autoCon = await fetch(base + '/api/projects/import-blend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blend_path: dummyCon, slug: '' }) });
                     assert.ok(autoCon.status !== 400 || !(await autoCon.clone().text()).includes('slug'), 'Auto-derived slug from con.blend must not fail slug validation');
+                    // Regression tests (v0.19.0): 4K 12MB PNG preview accepted (200 + streaming Content-Length) & main.mjs enforces UTF-8 on PickFile
+                    const big4k = path.join(pDir, 'renders', 'hero_cycles_hq.png');
+                    fs.writeFileSync(big4k, Buffer.alloc(12 * 1024 * 1024, 0x89));
+                    const prev4kGet = await fetch(base + '/api/preview?project=ci_demo&file=renders/hero_cycles_hq.png');
+                    assert.equal(prev4kGet.status, 200, '4K 12MB PNG GET preview must return 200');
+                    assert.equal(prev4kGet.headers.get('content-length'), String(12 * 1024 * 1024));
+                    await prev4kGet.arrayBuffer();
+                    const prev4kPost = await fetch(base + '/api/project-preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'ci_demo', file: 'renders/hero_cycles_hq.png' }) });
+                    assert.equal(prev4kPost.status, 200, '4K 12MB PNG POST preview must return 200');
+                    fs.unlinkSync(big4k);
+                    assert.ok(fs.readFileSync('sidecars/blender_studio/main.mjs', 'utf8').includes('OutputEncoding = [System.Text.Encoding]::UTF8'), 'handlePickBlendFile must enforce UTF-8 Console OutputEncoding');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

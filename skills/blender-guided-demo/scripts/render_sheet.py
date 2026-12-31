@@ -105,15 +105,15 @@ def main():
 
     # Pastikan clip kamera & cyclorama Lantai_Studio selaras dengan ukuran model
     b = core.compute_bounds(targets, include_hidden=False)
-    r = max(0.02, float(b["radius"]))
+    r = max(0.002, float(b["radius"]))
     if sc.camera is not None and sc.camera.data is not None:
-        sc.camera.data.clip_start = max(0.0005, min(0.05, r * 0.002))
+        sc.camera.data.clip_start = max(0.0002, min(0.05, r * 0.002))
         sc.camera.data.clip_end = max(1000.0, r * 140.0)
     floor_obj = bpy.data.objects.get("Lantai_Studio")
     if floor_obj is not None and floor_obj.type == "MESH":
         bpy.context.view_layer.update()
         cur_w = max(0.01, float(floor_obj.dimensions.x), float(floor_obj.dimensions.y))
-        want_w = max(48.0, r * 60.0)
+        want_w = max(24.0, r * 60.0)
         if cur_w < want_w:
             mult = want_w / cur_w
             floor_obj.scale.x *= mult
