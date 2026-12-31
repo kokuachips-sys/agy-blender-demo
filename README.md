@@ -6,7 +6,7 @@
   <br /><br />
 
   <p>
-    <a href="https://github.com/kokuachips-sys/agy-blender-demo/releases/latest"><img src="https://img.shields.io/github/v/release/kokuachips-sys/agy-blender-demo?style=flat-square&color=0ea5e9" alt="Latest Release" /></a>
+    <a href="https://github.com/kokuachips-sys/agy-blender-demo/releases/latest"><img src="https://img.shields.io/github/v/tag/kokuachips-sys/agy-blender-demo?style=flat-square&sort=semver&label=release&color=0ea5e9" alt="Latest Release" /></a>
     <a href="https://github.com/kokuachips-sys/agy-blender-demo/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kokuachips-sys/agy-blender-demo/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-22a06b?style=flat-square" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Blender-4.x%20%7C%205.x-f97316?style=flat-square" alt="Blender 4.x / 5.x" />
@@ -91,7 +91,7 @@ flowchart LR
     R --> CFG
     R --> GEN["Generasi model_geometry.py & model_demo.py"]
     GEN --> QA["Headless-First QA (run_headless_check.py + Contact Sheet)"]
-    QA -->|"[AUDIT] PASS"| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.18.0)"]
+    QA -->|AUDIT PASS| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.22.0)"]
     OUT --> BL["Blender 4.x / 5.x + Win32 Cursor & HUD + .blend"]
 ```
 
@@ -212,11 +212,11 @@ agy-blender-demo/
 │       └── ui.html                          # Antarmuka host-native Blender Demo Studio
 └── skills/
     └── blender-guided-demo/
-        ├── SKILL.md                         # Panduan workflow engine v0.14.0
+        ├── SKILL.md                         # Panduan workflow engine v0.22.0
         ├── references/blender5-notes.md
         ├── scripts/
-        │   ├── blender_demo_core.py         # Core engine v0.14.0 (live timer HUD, i18n, SRT)
-        │   ├── blender_demo_materials.py    # Library PBR v0.5.0 (Carbon, Brushed, Flakes)
+        │   ├── blender_demo_core.py         # Core engine v0.22.0 (live timer HUD, i18n, SRT)
+        │   ├── blender_demo_materials.py    # Library PBR v0.5.1 (Carbon, Brushed, Flakes)
         │   ├── Jalankan Demo.bat            # Launcher portabel tiap proyek demo
         │   ├── run_headless_check.py        # Runner QA headless + generator --export-srt
         │   ├── import_blend_to_demo.py      # Konverter universal .blend/.glb/.gltf/.fbx/.obj/.stl
