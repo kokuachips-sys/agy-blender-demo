@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.19.0 — Hardening v5: Scene/Camera/World Sanitizer, Collection-Boolean Safe, Delta-Bake & 4K/UTF-8 Studio:
+Versi: 0.20.0 — Hardening v6: Blender 5.x IMAGE/VIDEO Guard, Curve Bevel/Taper & Font Pack, Smart Filter & Studio Validated Blender:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.19.0"
+CORE_VERSION = "0.20.0"
 
 _I18N = {
     "id": {
@@ -933,13 +933,19 @@ def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
     if hasattr(rd, "use_simplify"):
         rd.use_simplify = False
 
-    # Pastikan output gambar/video tidak terjebak grayscale BW
+    # Pastikan output gambar siap untuk PNG (Blender 5.x menolak file_format='PNG' bila media_type=='VIDEO'!) & tidak terjebak BW
     ims = getattr(rd, "image_settings", None)
-    if ims is not None and getattr(ims, "color_mode", "RGB") == "BW":
-        try:
-            ims.color_mode = "RGB"
-        except Exception:
-            pass
+    if ims is not None:
+        if hasattr(ims, "media_type"):
+            try:
+                ims.media_type = "IMAGE"
+            except Exception:
+                pass
+        if getattr(ims, "color_mode", "RGB") == "BW":
+            try:
+                ims.color_mode = "RGB"
+            except Exception:
+                pass
 
     # Normalkan Color Management ekstrem (exposure=-6, gamma=3, Raw/False Color) agar tidak hitam pekat
     if not preserve_color_mgmt and hasattr(sc, "view_settings"):
@@ -1040,6 +1046,8 @@ def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine=
     sc.render.resolution_x = tile_size[0]
     sc.render.resolution_y = tile_size[1]
     sc.render.resolution_percentage = 100
+    if hasattr(sc.render.image_settings, "media_type"):
+        sc.render.image_settings.media_type = "IMAGE"
     sc.render.image_settings.file_format = "PNG"
 
     base = os.path.splitext(out_path)[0]
@@ -1137,6 +1145,8 @@ def render_detail_shot(targets, out_path, view_dir=(0.62, -0.70, 0.36), margin=1
         sc.render.resolution_x = res[0]
         sc.render.resolution_y = res[1]
         sc.render.resolution_percentage = 100
+        if hasattr(sc.render.image_settings, "media_type"):
+            sc.render.image_settings.media_type = "IMAGE"
         sc.render.image_settings.file_format = "PNG"
         sc.render.filepath = out_path
         bpy.ops.render.render(write_still=True)

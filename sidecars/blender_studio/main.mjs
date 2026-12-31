@@ -171,7 +171,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.19.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.20.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -256,7 +256,16 @@ function resolveOutputDir(settings) {
 // ---------------------------------------------------------------------------
 let blenderCache = { key: null, data: null, checkedAt: 0 };
 
+function isRegularFile(filePath) {
+  try {
+    return existsSync(filePath) && statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 function probeBlenderVersion(exePath) {
+  if (!isRegularFile(exePath)) return null;
   try {
     const out = execFileSync(exePath, ['--version'], {
       encoding: 'utf8',
@@ -264,9 +273,8 @@ function probeBlenderVersion(exePath) {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    const firstLine = (out || '').split(/\r?\n/)[0]?.trim() || '';
-    const m = firstLine.match(/Blender\s+([0-9]+(?:\.[0-9]+)*)/i);
-    return m ? m[1] : (firstLine || 'Terdeteksi');
+    const m = String(out || '').match(/Blender\s+([0-9]+(?:\.[0-9]+)*)/i);
+    return m ? m[1] : null;
   } catch {
     return null;
   }
@@ -283,18 +291,28 @@ function detectBlender(customExe = '', forceRefresh = false) {
   const pushIfExists = (exe, source) => {
     if (!exe) return;
     const norm = path.resolve(exe);
-    if (!candidates.some((c) => c.exe.toLowerCase() === norm.toLowerCase()) && existsSync(norm)) {
+    if (!candidates.some((c) => c.exe.toLowerCase() === norm.toLowerCase()) && isRegularFile(norm)) {
       candidates.push({ exe: norm, source });
     }
   };
 
-  const customTrimmed = String(customExe || '').trim();
+  const customTrimmed = String(customExe || '').trim().replace(/^["']|["']$/g, '');
   const customProvided = Boolean(customTrimmed);
-  let customExists = false;
+  let customValid = false;
+  let customVersion = null;
   if (customProvided) {
-    const normCustom = path.resolve(customTrimmed);
-    customExists = existsSync(normCustom);
-    if (customExists) pushIfExists(normCustom, 'custom');
+    let normCustom = path.resolve(customTrimmed);
+    try {
+      if (existsSync(normCustom) && statSync(normCustom).isDirectory()) {
+        const inside = path.join(normCustom, 'blender.exe');
+        if (isRegularFile(inside)) normCustom = inside;
+      }
+    } catch {}
+    customVersion = probeBlenderVersion(normCustom);
+    if (customVersion) {
+      customValid = true;
+      pushIfExists(normCustom, 'custom');
+    }
   }
 
   const roots = [
@@ -332,23 +350,42 @@ function detectBlender(customExe = '', forceRefresh = false) {
 
   let result;
   if (candidates.length > 0) {
-    const chosen = candidates[0];
-    const version = probeBlenderVersion(chosen.exe);
-    result = {
-      found: true,
-      exe: chosen.exe,
-      version: version || 'Terdeteksi',
-      source: chosen.source,
-      custom_missing: customProvided && !customExists,
-      candidates: candidates.map((c) => c.exe),
-    };
+    let chosen = null;
+    let version = null;
+    for (const cand of candidates) {
+      const v = (cand.source === 'custom' && customVersion) ? customVersion : probeBlenderVersion(cand.exe);
+      if (v) {
+        chosen = cand;
+        version = v;
+        break;
+      }
+    }
+    if (chosen) {
+      result = {
+        found: true,
+        exe: chosen.exe,
+        version,
+        source: chosen.source,
+        custom_missing: customProvided && !customValid,
+        candidates: candidates.map((c) => c.exe),
+      };
+    } else {
+      result = {
+        found: false,
+        exe: '',
+        version: '',
+        source: 'none',
+        custom_missing: customProvided && !customValid,
+        candidates: [],
+      };
+    }
   } else {
     result = {
       found: false,
       exe: '',
       version: '',
       source: 'none',
-      custom_missing: customProvided && !customExists,
+      custom_missing: customProvided && !customValid,
       candidates: [],
     };
   }
@@ -655,7 +692,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.19.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.20.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -715,7 +752,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.19.0',
+      version: PLUGIN_META.version || '0.20.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -878,9 +915,9 @@ function handleLaunchProject(data) {
   }
 
   const childEnv = { ...process.env };
-  const customBlender = String(settings.blender_exe || '').trim();
-  if (customBlender && existsSync(path.resolve(customBlender))) {
-    childEnv.BLENDER_EXE_OVERRIDE = path.resolve(customBlender);
+  const detected = detectBlender(settings.blender_exe, false);
+  if (detected.found && detected.source === 'custom' && detected.exe) {
+    childEnv.BLENDER_EXE_OVERRIDE = detected.exe;
   } else {
     delete childEnv.BLENDER_EXE_OVERRIDE;
   }
@@ -1107,7 +1144,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.19.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.20.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1285,12 +1322,20 @@ function handleSyncRuntime(data) {
     if (!pDir) {
       return { status: 400, body: { ok: false, error: 'Folder proyek tidak valid.' } };
     }
-    targets = [{ slug: String(data.project).trim(), dir: pDir }];
+    const singleSlug = String(data.project).trim();
+    if (isProjectBusy(singleSlug)) {
+      return { status: 409, body: { ok: false, error: `Proyek "${singleSlug}" sedang diproses — tunggu selesai sebelum memperbarui engine.` } };
+    }
+    targets = [{ slug: singleSlug, dir: pDir }];
   }
 
   const updated = [];
+  const skippedBusy = [];
   for (const t of targets) {
-    if (isProjectBusy(t.slug)) continue;
+    if (isProjectBusy(t.slug)) {
+      skippedBusy.push(t.slug);
+      continue;
+    }
     for (const rf of runtimeFiles) {
       copyFileSync(path.join(srcScripts, rf), path.join(t.dir, rf));
     }
@@ -1301,9 +1346,10 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.19.0'),
+      plugin_version: String(PLUGIN_META.version || '0.20.0'),
       updated_count: updated.length,
       updated_projects: updated,
+      skipped_busy: skippedBusy,
       projects: scanProjects(outDir),
     },
   };
@@ -1915,7 +1961,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.19.0'),
+        plugin_version: String(PLUGIN_META.version || '0.20.0'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -2435,6 +2481,9 @@ async function handleImportBlend(data) {
   if (!existsSync(resolvedBlend)) {
     return { status: 404, body: { ok: false, error: `File model 3D tidak ditemukan: ${resolvedBlend}` } };
   }
+  if (!isRegularFile(resolvedBlend)) {
+    return { status: 400, body: { ok: false, error: `Path sumber bukan file model 3D (berupa folder): ${resolvedBlend}` } };
+  }
 
   const hasExplicitSlug = typeof data?.slug === 'string' && Boolean(data.slug.trim());
   const rawSlug = hasExplicitSlug
@@ -2798,7 +2847,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.19.0',
+            version: PLUGIN_META.version || '0.20.0',
             port,
           },
         });
@@ -3030,7 +3079,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.19.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.20.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

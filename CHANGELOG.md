@@ -2,6 +2,17 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.20.0] — 2026-12-31
+
+### Fixed & Hardened (7 Perbaikan Blender 5.x Video-Mode, Curve/Font, Smart Filter & Studio Path Validation)
+- **Fix Crash Blender 5.x `TypeError: enum "PNG" not found in ('FFMPEG')` (`blender_demo_core.py` `v0.20.0`, `render_hq.py`):** menambahkan reset `ims.media_type = "IMAGE"` di `core.sanitize_render_scene()`, `render_4angle_contact_sheet()`, `render_detail_shot()`, & `render_hq.py` sehingga `.blend` yang sebelumnya disetel ke output video (`FFMPEG` / `media_type='VIDEO'`) tidak lagi crash saat dirender ke PNG atau diimpor.
+- **Preservasi `CURVE bevel_object` / `taper_object` & `FONT follow_curve` + Auto-Pack Font `.ttf`/`.otf` (`import_blend_to_demo.py`):** `_collect_modifier_support_objects()` kini turut mempertahankan objek profil kurva (`bevel_object`, `taper_object`, `follow_curve`) sehingga pipa/profil kustom tidak lagi kolaps jadi 0 poligon, dan `_pack_and_localize_assets()` otomatis mem-pack `bpy.data.fonts` eksternal agar teks 3D tetap 100% portabel di PC lain.
+- **Filter Koleksi & Prefix Cerdas Anti-Salah-Hapus (`import_blend_to_demo.py`):** menghapus prefix `"COL_"` yang sempat ikut menghapus pilar arsitektur (`Col_Left`/`Col_Right`; collider wire tetap tersaring oleh `WIRE`/`BOUNDS` & `UCX_`/`UBX_`/`COLLIDER_`/`COLLISION_`), memperketat koleksi `camera`/`stage` ke kecocokan tepat agar koleksi produk seperti `Camera_Body` / `Main_Stage` tetap terimpor, serta menambah fallback otomatis bila filter nama koleksi menyapu 100% objek tampak.
+- **Validasi Ketat `detectBlender()` + Auto-Resolve Folder (`main.mjs`):** jika user menempelkan folder instalasi Blender (`...\Blender 5.3`), otomatis diselesaikan ke `...\blender.exe`; wajib memeriksa `isRegularFile()` dan hasil `probeBlenderVersion()` yang benar-benar mencetak `Blender X.Y` (menolak folder maupun file teks/non-Blender dengan `custom_missing: true` & fallback aman); `handleLaunchProject()` memakai hasil tervalidasi tersebut.
+- **Validasi `isFile()` pada `POST /api/projects/import-blend` (`main.mjs`):** langsung menolak path direktori (mis. folder bernama `fake_dir.blend`) dengan **`HTTP 400`** sebelum menjalankan Blender.
+- **Badge Peringatan Dimensi `DIM WARN` (`ui.html`):** kartu Galeri kini menampilkan pill peringatan kuning `DIM WARN` saat `validation_report.json` mencatat `all_dimensions_pass: false`.
+- **`HTTP 409 Conflict` pada `POST /api/projects/sync-runtime` Proyek Tunggal Sibuk (`main.mjs`):** menolak sinkronisasi proyek tunggal yang sedang aktif diproses (`409`) serta melaporkan `skipped_busy` pada mode batch `all: true`.
+
 ## [0.19.0] — 2026-12-31
 
 ### Fixed & Hardened (8 Perbaikan Mendalam dari Torture-Test Kamera/World, Collection-Boolean, Turntable & Studio)

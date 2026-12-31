@@ -239,6 +239,15 @@ jobs:
                     assert.equal(prev4kPost.status, 200, '4K 12MB PNG POST preview must return 200');
                     fs.unlinkSync(big4k);
                     assert.ok(fs.readFileSync('sidecars/blender_studio/main.mjs', 'utf8').includes('OutputEncoding = [System.Text.Encoding]::UTF8'), 'handlePickBlendFile must enforce UTF-8 Console OutputEncoding');
+                    // Regression tests (v0.20.0): folder/non-Blender blender_exe rejected, directory fake.blend -> 400, DIM WARN badge in ui.html
+                    const fakeBlendDir = path.join(secretOut, 'fake_dir.blend');
+                    fs.mkdirSync(fakeBlendDir, { recursive: true });
+                    const dirImp = await fetch(base + '/api/projects/import-blend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blend_path: fakeBlendDir, slug: 'dir-test' }) });
+                    assert.equal(dirImp.status, 400, 'Directory named *.blend must return 400');
+                    const bogusExeRes = await (await fetch(base + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ blender_exe: fakeFile }) })).json();
+                    assert.equal(bogusExeRes.blender.custom_missing, true, 'Non-Blender file must be marked custom_missing=true');
+                    assert.notEqual(String(bogusExeRes.blender.exe || '').toLowerCase(), fakeFile.toLowerCase(), 'Non-Blender file must never be selected as blender.exe');
+                    assert.ok(fs.readFileSync('sidecars/blender_studio/ui.html', 'utf8').includes('DIM WARN'), 'ui.html must display DIM WARN when dims_pass === false');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

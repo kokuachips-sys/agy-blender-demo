@@ -45,14 +45,17 @@ PRESET_TARGET_STEPS = {
     "ultra": 88,
 }
 
-# Kata kunci koleksi non-model (JANGAN masukkan 'lighting' karena bisa berisi 11_RGB_LIGHTING fisik!)
+# Kata kunci koleksi non-model (JANGAN blokir 'lighting' atau nama produk seperti 'Camera_Body' / 'Main_Stage'!)
 _EXCLUDED_COL_TOKENS = (
-    "studio", "camera", "collision", "collider", "backdrop", "cyclorama",
-    "stage", "cutter", "boolean", "proxy", "helper", "rig_widget", "reference",
+    "studio", "collision", "collider", "backdrop", "cyclorama",
+    "cutter", "boolean", "proxy", "helper", "rig_widget", "reference",
 )
+_EXCLUDED_COL_EXACT = {
+    "camera", "cameras", "camera_rig", "cameras_lights", "stage", "studio_stage",
+}
 
 _EXCLUDED_OBJ_PREFIXES = (
-    "UCX_", "UBX_", "USP_", "UCP_", "COL_", "COLLIDER_", "COLLISION_",
+    "UCX_", "UBX_", "USP_", "UCP_", "COLLIDER_", "COLLISION_",
     "CUTTER_", "BOOL_", "PROXY_", "WGT_", "REF_",
 )
 
@@ -132,7 +135,10 @@ def _parse_args():
 
 
 def _is_excluded_collection(col_name):
-    low = col_name.lower()
+    low = col_name.lower().strip()
+    norm = re.sub(r"^\d+[\s._-]+", "", low)
+    if norm in _EXCLUDED_COL_EXACT or low in _EXCLUDED_COL_EXACT:
+        return True
     return any(tok in low for tok in _EXCLUDED_COL_TOKENS)
 
 
@@ -271,7 +277,7 @@ def _pack_and_localize_assets():
         bpy.ops.object.make_local(type="ALL")
     except Exception:
         pass
-    for block_col in (bpy.data.materials, bpy.data.images, bpy.data.meshes, bpy.data.node_groups):
+    for block_col in (bpy.data.materials, bpy.data.images, bpy.data.meshes, bpy.data.node_groups, bpy.data.fonts):
         for blk in list(block_col):
             if getattr(blk, "library", None) is not None:
                 try:
@@ -296,6 +302,22 @@ def _pack_and_localize_assets():
                 pass
         else:
             missing_textures.append(os.path.basename(abs_p) or img.name)
+
+    # Pack font eksternal (.ttf / .otf) pada objek FONT agar teks 3D 100% portabel di PC lain!
+    for vfont in list(bpy.data.fonts):
+        fp = getattr(vfont, "filepath", "")
+        if not fp or fp == "<builtin>":
+            continue
+        if getattr(vfont, "packed_file", None) is not None:
+            packed_count += 1
+            continue
+        abs_f = bpy.path.abspath(fp)
+        if os.path.isfile(abs_f):
+            try:
+                vfont.pack()
+                packed_count += 1
+            except Exception:
+                pass
     return packed_count, missing_textures
 
 
@@ -422,7 +444,7 @@ def _preserve_armatures_and_bake_parents(kept_objs):
     }
 
 
-def _collect_visible_view_layer_objects():
+def _collect_visible_view_layer_objects(ignore_name_filter=False):
     """Kumpulkan objek yang berada di koleksi aktif & tampak pada ViewLayer (abaikan koleksi exclude/hide/studio)."""
     visible = set()
     excluded_by_name = set()
@@ -430,7 +452,7 @@ def _collect_visible_view_layer_objects():
     def _walk(lc, ancestor_blocked=False):
         col = lc.collection
         is_root = (col == bpy.context.scene.collection)
-        blocked_name = (not is_root) and _is_excluded_collection(col.name)
+        blocked_name = (not ignore_name_filter) and (not is_root) and _is_excluded_collection(col.name)
         if blocked_name:
             for o in col.all_objects:
                 excluded_by_name.add(o.name)
@@ -461,6 +483,11 @@ def _collect_modifier_support_objects(kept_objs, arm_names):
 
     while queue:
         cur = queue.pop(0)
+        # Pertahankan kurva profil bevel_object, taper_object (CURVE), & follow_curve (FONT) agar geometri tidak kolaps 0 poligon!
+        cur_data = getattr(cur, "data", None)
+        if cur_data is not None:
+            for ref_attr in ("bevel_object", "taper_object", "follow_curve"):
+                _add_ref(getattr(cur_data, ref_attr, None))
         for mod in getattr(cur, "modifiers", []):
             if not getattr(mod, "show_viewport", True) and not getattr(mod, "show_render", True):
                 continue
@@ -681,25 +708,35 @@ def _inspect_and_prepare_source_blend(cfg):
         visible_col_objs, _ = _collect_visible_view_layer_objects()
         excluded_col_objs = {o.name for o in bpy.context.scene.objects if o.name not in visible_col_objs}
 
-    # Kumpulkan objek kandidat 3D tampak
-    kept_objs = []
-    skipped_reasons = []
-    for obj in list(bpy.context.scene.objects):
-        if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT"):
-            continue
-        if obj.name in excluded_col_objs:
-            skipped_reasons.append(f"col:{obj.name}")
-            continue
-        if _is_excluded_object_name(obj.name):
-            skipped_reasons.append(f"name:{obj.name}")
-            continue
-        if obj.hide_viewport or obj.hide_render or obj.hide_get():
-            skipped_reasons.append(f"hidden:{obj.name}")
-            continue
-        if getattr(obj, "display_type", "TEXTURED") in ("WIRE", "BOUNDS"):
-            skipped_reasons.append(f"wire:{obj.name}")
-            continue
-        kept_objs.append(obj)
+    # Kumpulkan objek kandidat 3D tampak (jika filter nama koleksi menyapu 100% objek, fallback longgarkan filter nama koleksi!)
+    def _gather_candidates(excl_names):
+        found, skipped = [], []
+        for obj in list(bpy.context.scene.objects):
+            if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT"):
+                continue
+            if obj.name in excl_names:
+                skipped.append(f"col:{obj.name}")
+                continue
+            if _is_excluded_object_name(obj.name):
+                skipped.append(f"name:{obj.name}")
+                continue
+            if obj.hide_viewport or obj.hide_render or obj.hide_get():
+                skipped.append(f"hidden:{obj.name}")
+                continue
+            if getattr(obj, "display_type", "TEXTURED") in ("WIRE", "BOUNDS"):
+                skipped.append(f"wire:{obj.name}")
+                continue
+            found.append(obj)
+        return found, skipped
+
+    kept_objs, skipped_reasons = _gather_candidates(excluded_col_objs)
+    if not kept_objs:
+        vis_relaxed, _ = _collect_visible_view_layer_objects(ignore_name_filter=True)
+        excl_relaxed = {o.name for o in bpy.context.scene.objects if o.name not in vis_relaxed}
+        kept_objs, skipped_reasons = _gather_candidates(excl_relaxed)
+        if kept_objs:
+            excluded_col_objs = excl_relaxed
+            print("[IMPORT_BLEND] Note — melonggarkan filter nama koleksi karena seluruh objek model berada di koleksi tersebut.", flush=True)
 
     if not kept_objs:
         raise SystemExit("[IMPORT_BLEND] FAILED — tidak ditemukan objek 3D tampak (MESH/CURVE/SURFACE/FONT) di file ini.")

@@ -257,6 +257,8 @@ def main():
     sc.render.resolution_x = res_x
     sc.render.resolution_y = res_y
     sc.render.resolution_percentage = 100
+    if hasattr(sc.render.image_settings, "media_type"):
+        sc.render.image_settings.media_type = "IMAGE"
     sc.render.image_settings.file_format = "PNG"
 
     parent = os.path.dirname(out_png)
