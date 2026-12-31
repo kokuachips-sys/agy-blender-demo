@@ -262,6 +262,15 @@ jobs:
                     }
                     const instPs1 = fs.readFileSync('install.ps1', 'utf8');
                     assert.ok(!instPs1.includes('Copy-Item -Path (Join-Path'), 'install.ps1 must use -LiteralPath instead of wildcard -Path');
+                    // Regression tests (v0.22.0): missing_textures_count exposed in scanProjects & UI displays missing tex / skipped_busy
+                    const pObj = JSON.parse(origPlanBuf.toString('utf8'));
+                    pObj.missing_textures = ['missing_albedo.png'];
+                    fs.writeFileSync(bomPlan, JSON.stringify(pObj), 'utf8');
+                    const missOv = await (await fetch(base + '/api/overview')).json();
+                    const missProj = missOv.projects.find(x => x.slug === 'ci_demo');
+                    assert.equal(missProj.missing_textures_count, 1, 'Expected missing_textures_count=1');
+                    const uiSrc22 = fs.readFileSync('sidecars/blender_studio/ui.html', 'utf8');
+                    assert.ok(uiSrc22.includes('tex hilang') && uiSrc22.includes('skipped_busy'), 'ui.html must render missing textures warning and skipped_busy notice');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

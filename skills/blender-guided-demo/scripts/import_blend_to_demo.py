@@ -1604,7 +1604,7 @@ def main():
     print(
         f"[IMPORT_BLEND] OK | dir={cfg['out_dir']} | fmt={plan.get('source_format', 'blend')} | objs={plan['object_count']} | "
         f"filtered={plan['filtered_helpers_count']} | front={plan['front_axis']}({plan['front_axis_source']}) | "
-        f"packed_tex={plan['packed_textures_count']} | steps={plan['total_steps']} | "
+        f"packed_tex={plan['packed_textures_count']} | missing_tex={len(plan.get('missing_textures', []))} | steps={plan['total_steps']} | "
         f"chapters={len(plan['chapters']) + 1}",
         flush=True,
     )

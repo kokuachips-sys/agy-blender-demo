@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.21.0 — Hardening v7: Parent-Inverse Exact Math, UTF-8 BOM Safe, Morph GLB & Unified Locks:
+Versi: 0.22.0 — Hardening v8: X-Brace Geometry Fingerprint Audit, World=None Studio Fallback & Missing-Texture Visibility:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.21.0"
+CORE_VERSION = "0.22.0"
 
 _I18N = {
     "id": {
@@ -781,7 +781,7 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
 
     for o in objs:
         unique_data.add(o.data.as_pointer())
-        # Cek duplikat bertumpuk persis tanpa memanggil view_layer.update() ulang di setiap iterasi (O(N))
+        ocen, osiz = None, None
         if hasattr(o, "bound_box") and o.bound_box:
             mw = o.matrix_world
             c_pts = [mw @ Vector(corner) for corner in o.bound_box]
@@ -789,15 +789,6 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
             omax = Vector((max(p.x for p in c_pts), max(p.y for p in c_pts), max(p.z for p in c_pts)))
             ocen = (omin + omax) * 0.5
             osiz = omax - omin
-            sig = (
-                round(ocen.x, 3), round(ocen.y, 3), round(ocen.z, 3),
-                round(osiz.x, 3), round(osiz.y, 3), round(osiz.z, 3),
-            )
-            if osiz.length > 1e-4:
-                if sig in sig_map:
-                    duplicate_pairs.append(f"{sig_map[sig]} == {o.name}")
-                else:
-                    sig_map[sig] = o.name
         if not any(s.material is not None for s in getattr(o, "material_slots", [])):
             no_material.append(o.name)
         sx, sy, sz = abs(o.scale.x), abs(o.scale.y), abs(o.scale.z)
@@ -818,6 +809,37 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
             if nv == 0 or np_ == 0:
                 empty_objs.append(o.name)
             else:
+                # Cek duplikat tumpang-tindih dengan sidik kovariansi silang ternormalisasi (anti false-positive X-brace +45° vs -45° di segala skala!)
+                if ocen is not None and osiz is not None and osiz.length > 1e-4:
+                    mw = o.matrix_world
+                    inv_sx = 1.0 / max(1e-6, osiz.x)
+                    inv_sy = 1.0 / max(1e-6, osiz.y)
+                    inv_sz = 1.0 / max(1e-6, osiz.z)
+                    step_v = max(1, nv // 256)
+                    s_xy = 0.0
+                    s_xz = 0.0
+                    s_yz = 0.0
+                    cnt_v = 0
+                    for vi in range(0, nv, step_v):
+                        pw = mw @ me.vertices[vi].co
+                        nx = (pw.x - ocen.x) * inv_sx
+                        ny = (pw.y - ocen.y) * inv_sy
+                        nz = (pw.z - ocen.z) * inv_sz
+                        s_xy += nx * ny
+                        s_xz += nx * nz
+                        s_yz += ny * nz
+                        cnt_v += 1
+                    inv_c = 1.0 / max(1, cnt_v)
+                    sig = (
+                        round(ocen.x, 3), round(ocen.y, 3), round(ocen.z, 3),
+                        round(osiz.x, 3), round(osiz.y, 3), round(osiz.z, 3),
+                        nv, np_,
+                        round(s_xy * inv_c, 3), round(s_xz * inv_c, 3), round(s_yz * inv_c, 3),
+                    )
+                    if sig in sig_map:
+                        duplicate_pairs.append(f"{sig_map[sig]} == {o.name}")
+                    else:
+                        sig_map[sig] = o.name
                 if any(not (math.isfinite(v.co.x) and math.isfinite(v.co.y) and math.isfinite(v.co.z)) for v in me.vertices):
                     nan_objs.append(o.name)
                 elif 4 <= np_ <= 20000:
@@ -965,8 +987,29 @@ def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
         except Exception:
             pass
 
-    # Lepas World Volume (Volume Scatter/Absorption) agar kabut gelap .blend pihak ketiga tidak menelan studio
+    # Pastikan selalu ada World studio netral bila .blend pihak ketiga tidak punya World (cegah latar hitam pekat!)
     world = getattr(sc, "world", None)
+    if world is None:
+        try:
+            world = bpy.data.worlds.new("__Studio_Fallback_World__")
+            sc.world = world
+            if hasattr(world, "color"):
+                world.color = (0.19, 0.21, 0.24)
+            nt_w = ensure_nodes(world)
+            if nt_w is not None:
+                bg_w = find_node_by_type(nt_w, "Background", "BACKGROUND")
+                out_fb = find_node_by_type(nt_w, "World Output", "OUTPUT_WORLD")
+                if bg_w is None:
+                    bg_w = nt_w.nodes.new("ShaderNodeBackground")
+                if out_fb is None:
+                    out_fb = nt_w.nodes.new("ShaderNodeOutputWorld")
+                if not out_fb.inputs["Surface"].is_linked:
+                    nt_w.links.new(bg_w.outputs["Background"], out_fb.inputs["Surface"])
+                bg_w.inputs["Color"].default_value = (0.19, 0.21, 0.24, 1.0)
+                bg_w.inputs["Strength"].default_value = 0.85
+        except Exception:
+            world = None
+    # Lepas World Volume (Volume Scatter/Absorption) agar kabut gelap .blend pihak ketiga tidak menelan studio
     if world is not None:
         nt = getattr(world, "node_tree", None)
         if nt is not None:

@@ -2,6 +2,14 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.22.0] — 2026-12-31
+
+### Fixed & Polished (4 Penyempurnaan Audit X-Brace, World=None Fallback & Notifikasi Studio)
+- **Sidik Kovariansi Geometri Anti-False-Positive X-Brace (`blender_demo_core.py` `v0.22.0`):** `audit_scene_geometry()` kini menyertakan `(nv, np_, momen silang Ixy/Ixz/Iyz)` dalam signature pemeriksaan duplikat sehingga batang diagonal bersilangan (`+45°` vs `-45°` dengan bounding box identik) tidak lagi salah divonis duplikat, sementara objek duplikat tumpang-tindih persis tetap 100% tertangkap.
+- **Fallback World Studio Netral Saat `scene.world = None` (`blender_demo_core.py` `v0.22.0`):** `sanitize_render_scene()` kini otomatis membuat `World` studio netral (`color=(0.19, 0.21, 0.24)`, `strength=0.85`) bila `.blend` pihak ketiga tidak memiliki World sama sekali — mencegah latar hitam pekat & sisi bawah gelap pada Turntable MP4, Cycles HQ, & Contact Sheet.
+- **Peringatan Tekstur Hilang di Studio UI & Galeri (`import_blend_to_demo.py`, `main.mjs`, `ui.html`):** menyertakan `missing_tex=<N>` pada ringkasan `[IMPORT_BLEND] OK`, mengekspor `missing_textures_count` & daftar file hilang pada respons impor / `scanProjects()`, serta menampilkan peringatan kuning jelas pada banner hasil impor dan pill `N tex hilang` di kartu Galeri.
+- **Informasi `skipped_busy` Saat `Update Engine Semua Demo` (`ui.html`):** toast kini melaporkan jumlah proyek yang dilewati sementara bila ada proyek yang sedang diproses saat sinkronisasi massal dijalankan.
+
 ## [0.21.0] — 2026-12-31
 
 ### Fixed & Hardened (5 Perbaikan Parent-Inverse Math, UTF-8 BOM Windows, GLB Morph Targets & Unified Locks)

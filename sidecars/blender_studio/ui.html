@@ -775,11 +775,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.21.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.22.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine v0.21.0 &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine v0.22.0 &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -815,7 +815,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.21.0 tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> v0.22.0 tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -1263,7 +1263,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.21.0');
+    document.getElementById('pluginVersion').textContent = 'v' + (ov.plugin?.version || '0.22.0');
     const badge = document.getElementById('blenderBadge');
     const hint = document.getElementById('detectedBlenderHint');
     hint.className = 'field-hint';
@@ -1538,7 +1538,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.21.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.22.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -1549,6 +1549,7 @@
       if (p.zip_size_mb != null) tags.push(`<span class="pill pill-ok">${p.zip_size_mb} MB ZIP</span>`);
       if (p.dims_pass === true) tags.push(`<span class="pill pill-ok">${p.dims_count ? `DIM ${p.dims_count}/${p.dims_count} PASS` : 'DIM PASS'}</span>`);
       else if (p.dims_pass === false) tags.push(`<span class="pill pill-warn" title="Satu atau lebih dimensi melebihi toleransi pada validation_report.json">DIM WARN</span>`);
+      if (p.missing_textures_count > 0) tags.push(`<span class="pill pill-warn" title="Sebagian tekstur eksternal tidak ditemukan saat impor — cek import_plan.json">${p.missing_textures_count} tex hilang</span>`);
 
       const confirming = state.confirmLaunchSlug === p.slug;
       const confirmBox = confirming ? `
@@ -2326,7 +2327,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.21.0'}.json`;
+      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.22.0'}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2439,7 +2440,9 @@
       const res = await api('/api/projects/sync-runtime', 'POST', { all: true });
       state.overview.projects = res.projects;
       renderProjects();
-      showToast(`${res.updated_count} proyek demo diperbarui ke engine v${res.plugin_version}!`);
+      const skipped = Array.isArray(res.skipped_busy) ? res.skipped_busy.length : 0;
+      const extra = skipped > 0 ? ` (${skipped} dilewati karena sedang sibuk)` : '';
+      showToast(`${res.updated_count} proyek demo diperbarui ke engine v${res.plugin_version}!${extra}`);
     } catch (err) {
       showToast(err.message, 'err');
     }
@@ -2613,7 +2616,10 @@
         res.front_axis ? 'Depan: ' + res.front_axis : '',
         res.packed_textures ? res.packed_textures + ' tekstur di-pack' : '',
       ].filter(Boolean).join(' · ');
-      importStatusBox.innerHTML = `Berhasil mengimpor <strong>${escapeHtml(res.title)}</strong> (${res.objects_count} objek · ${res.total_steps} langkah · ${res.duration_s} dtk${extraMeta ? ' · ' + escapeHtml(extraMeta) : ''})<br/>${escapeHtml(res.audit_line || (res.qa_passed ? '[CHECK] ALL_PASSED!' : 'Perlu cek manual'))}`;
+      const missWarn = (res.missing_textures_count > 0)
+        ? `<br/><span class="hint-warn">⚠ ${res.missing_textures_count} tekstur sumber tidak ditemukan${(res.missing_textures && res.missing_textures.length) ? ' (' + escapeHtml(res.missing_textures.join(', ')) + ')' : ''} — bagian terkait dapat tampak pink.</span>`
+        : '';
+      importStatusBox.innerHTML = `Berhasil mengimpor <strong>${escapeHtml(res.title)}</strong> (${res.objects_count} objek · ${res.total_steps} langkah · ${res.duration_s} dtk${extraMeta ? ' · ' + escapeHtml(extraMeta) : ''})<br/>${escapeHtml(res.audit_line || (res.qa_passed ? '[CHECK] ALL_PASSED!' : 'Perlu cek manual'))}${missWarn}`;
       showToast(`Proyek "${res.slug}" berhasil dibuat dan masuk Galeri!`);
     } catch (err) {
       importStatusBox.style.background = '';
