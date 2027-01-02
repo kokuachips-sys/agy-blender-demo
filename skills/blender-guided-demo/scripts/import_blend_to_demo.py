@@ -409,47 +409,57 @@ def _bake_metaballs_to_meshes(kept_objs):
 
 
 def _realize_collection_instances(excluded_col_objs):
-    """Case 6: Realisasikan Collection Instance (Empty instance_type='COLLECTION') menjadi objek nyata."""
-    instancers = [
-        o for o in list(bpy.context.scene.objects)
-        if o.type == "EMPTY"
-        and o.instance_type == "COLLECTION"
-        and o.instance_collection is not None
-        and o.name not in excluded_col_objs
-        and not _is_excluded_object_name(o.name)
-        and not o.hide_viewport
-        and not o.hide_render
-    ]
-    if not instancers:
-        return 0
-    before = set(bpy.context.scene.objects.keys())
-    try:
-        core.exit_edit_mode()
-        bpy.ops.object.select_all(action="DESELECT")
-        for o in instancers:
-            o.select_set(True)
-        bpy.context.view_layer.objects.active = instancers[0]
-        bpy.ops.object.duplicates_make_real(use_base_parent=False, use_hierarchy=True)
-        for o in instancers:
-            if o.name in bpy.data.objects:
-                bpy.data.objects.remove(o, do_unlink=True)
-        bpy.context.view_layer.update()
-        after = set(bpy.context.scene.objects.keys())
-        return max(0, len(after - before))
-    except Exception as exc:
-        print(f"[IMPORT_BLEND] Note realize instances: {exc}", flush=True)
-        return 0
+    """Case 6: Realisasikan Collection Instance (termasuk bersarang) sambil menjaga parent Empty agar shear tetap ter-bake."""
+    total_realized = 0
+    for _pass in range(4):
+        instancers = [
+            o for o in list(bpy.context.scene.objects)
+            if o.type == "EMPTY"
+            and o.instance_type == "COLLECTION"
+            and o.instance_collection is not None
+            and o.name not in excluded_col_objs
+            and not _is_excluded_object_name(o.name)
+            and not o.hide_viewport
+            and not o.hide_render
+        ]
+        if not instancers:
+            break
+        before = set(bpy.context.scene.objects.keys())
+        try:
+            core.exit_edit_mode()
+            bpy.ops.object.select_all(action="DESELECT")
+            for o in instancers:
+                o.select_set(True)
+            bpy.context.view_layer.objects.active = instancers[0]
+            # use_base_parent=True menjaga relasi parent ke Empty instancer agar komponen matrix shear
+            # pada Collection Instance berskala non-seragam tetap utuh saat di-bake di _preserve_armatures_and_bake_parents!
+            bpy.ops.object.duplicates_make_real(use_base_parent=True, use_hierarchy=True)
+            for o in instancers:
+                if o.name in bpy.data.objects:
+                    o.instance_type = "NONE"
+                    o.instance_collection = None
+            bpy.context.view_layer.update()
+            after = set(bpy.context.scene.objects.keys())
+            added = max(0, len(after - before))
+            total_realized += added
+            if added == 0:
+                break
+        except Exception as exc:
+            print(f"[IMPORT_BLEND] Note realize instances: {exc}", flush=True)
+            break
+    return total_realized
 
 
 def _bake_residual_shear(obj, target_world_mat, is_rigged=False):
     """Pertahankan komponen matrix shear saat melepas parent berskala non-seragam atau delta transform.
 
-    Ketika mesh berotasi berada di bawah induk berskala non-seragam (mis. scale=(2,1,1) + rot_z=45°),
-    menyetel `obj.parent = None; obj.matrix_world = mw` membuang shear karena TRS murni hanya menyimpan
-    Location/Rotation/Scale. Residual 3x3 `T3^-1 @ M3` di-bake ke geometri lokal (dengan copy datablock
-    bila multi-user agar instance saudara tidak ikut terdeformasi, sambil menjaga slot material OBJECT).
+    Mendukung MESH (termasuk shape keys) maupun CURVE 3D (dan CURVE 2D dengan shear planar XY).
+    Residual 3x3 `T3^-1 @ M3` di-bake ke geometri lokal (dengan copy datablock bila multi-user
+    agar instance saudara tidak ikut terdeformasi, sambil menjaga slot material OBJECT).
     """
-    if obj.parent is not None or obj.type != "MESH" or obj.data is None or is_rigged:
+    if obj.parent is not None or obj.data is None or is_rigged:
+        return False
+    if obj.type not in ("MESH", "CURVE") or not hasattr(obj.data, "transform"):
         return False
     if any(m.type == "ARMATURE" for m in getattr(obj, "modifiers", [])):
         return False
@@ -468,6 +478,10 @@ def _bake_residual_shear(obj, target_world_mat, is_rigged=False):
     )
     if err <= 1e-4:
         return False
+    if obj.type == "CURVE" and getattr(obj.data, "dimensions", "3D") != "3D":
+        # Hindari merusak kurva 2D bila shear melibatkan sumbu Z
+        if max(abs(res_3[2][0]), abs(res_3[2][1]), abs(res_3[0][2]), abs(res_3[1][2])) > 1e-3:
+            return False
     if obj.data.users > 1:
         obj_slot_links = [(i, s.material) for i, s in enumerate(obj.material_slots) if s.link == "OBJECT"]
         obj.data = obj.data.copy()
@@ -476,11 +490,26 @@ def _bake_residual_shear(obj, target_world_mat, is_rigged=False):
                 obj.material_slots[idx].link = "OBJECT"
                 obj.material_slots[idx].material = mat
     res_4 = res_3.to_4x4()
+    saved_curve_radii = None
+    if obj.type == "CURVE" and hasattr(obj.data, "splines"):
+        # Curve.transform() ikut menskalakan radius titik spline sehingga bevel_depth/ketebalan pipa ikut menyusut;
+        # simpan & pulihkan radius asli agar ketebalan kurva tetap konsisten.
+        saved_curve_radii = [
+            ([bp.radius for bp in sp.bezier_points], [pt.radius for pt in sp.points])
+            for sp in obj.data.splines
+        ]
     if getattr(obj.data, "shape_keys", None):
         obj.data.transform(res_4, shape_keys=True)
     else:
         obj.data.transform(res_4)
-    obj.data.update()
+    if saved_curve_radii is not None:
+        for sp, (b_rads, p_rads) in zip(obj.data.splines, saved_curve_radii):
+            for bp, rv in zip(sp.bezier_points, b_rads):
+                bp.radius = rv
+            for pt, rv in zip(sp.points, p_rads):
+                pt.radius = rv
+    if hasattr(obj.data, "update"):
+        obj.data.update()
     return True
 
 
@@ -712,21 +741,34 @@ def _try_auto_split_single_meshes(kept_objs, armature_names):
             updated.append(o)
             continue
 
+        # Jangan pecah by MATERIAL bila mesh memiliki modifier sensitif sambungan (Subsurf/Solidify/Bevel/dll.)
+        seam_sensitive_mods = {"SUBSURF", "MULTIRES", "SOLIDIFY", "BEVEL", "WELD", "SKIN", "REMESH", "DECIMATE"}
+        has_seam_mod = any(
+            m.type in seam_sensitive_mods and (getattr(m, "show_viewport", True) or getattr(m, "show_render", True))
+            for m in o.modifiers
+        )
         islands, real_loose_parts = _inspect_loose_islands(o.data, limit=97)
         used_mats = {p.material_index for p in o.data.polygons}
         sep_type = None
         if real_loose_parts and 2 <= islands <= 96:
             sep_type = "LOOSE"
-        elif islands == 1 and 2 <= len(used_mats) <= 32:
+        elif islands == 1 and 2 <= len(used_mats) <= 32 and not has_seam_mod:
             sep_type = "MATERIAL"
 
         if sep_type is None:
             updated.append(o)
             continue
 
+        # Rekam slot material ber-link OBJECT sebelum copy datablock & separate() agar pecahan tidak kehilangan material!
+        orig_obj_slots = [(i, s.material) for i, s in enumerate(o.material_slots) if s.link == "OBJECT"]
+
         # Jika mesh dipakai ulang (multi-user instance), gandakan datablock dulu agar tidak merusak instance lain!
         if o.data.users > 1:
             o.data = o.data.copy()
+            for idx_s, mat in orig_obj_slots:
+                if idx_s < len(o.material_slots):
+                    o.material_slots[idx_s].link = "OBJECT"
+                    o.material_slots[idx_s].material = mat
 
         before = set(bpy.context.scene.objects.keys())
         base_name = o.name
@@ -743,6 +785,10 @@ def _try_auto_split_single_meshes(kept_objs, armature_names):
             for gi, part in enumerate(group, start=1):
                 if gi > 1 and part.name.startswith(base_name + "."):
                     part.name = f"{base_name}_Part_{gi:02d}"
+                for idx_s, mat in orig_obj_slots:
+                    if idx_s < len(part.material_slots):
+                        part.material_slots[idx_s].link = "OBJECT"
+                        part.material_slots[idx_s].material = mat
             updated.extend(group)
             split_mode = sep_type.lower()
         except Exception as exc:
@@ -824,25 +870,9 @@ def _inspect_and_prepare_source_blend(cfg):
     bpy.context.view_layer.update()
 
     # Multi-scene fallback: jika scene aktif kosong namun model 3D berada di scene lain, beralih otomatis
-    def _count_scene_3d(sc):
-        cnt = 0
-        for o in sc.objects:
-            if o.hide_viewport or o.hide_render:
-                continue
-            if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META") or (
-                o.type == "EMPTY" and o.instance_type == "COLLECTION" and o.instance_collection is not None
-            ):
-                cnt += 1
-        return cnt
-
-    if _count_scene_3d(bpy.context.scene) == 0 and len(bpy.data.scenes) > 1:
-        best_sc = max(bpy.data.scenes, key=_count_scene_3d)
-        if _count_scene_3d(best_sc) > 0:
-            win = bpy.context.window or (bpy.context.window_manager.windows[0] if bpy.context.window_manager.windows else None)
-            if win is not None:
-                win.scene = best_sc
-                bpy.context.view_layer.update()
-                print(f"[IMPORT_BLEND] Note — scene aktif kosong, beralih otomatis ke scene '{best_sc.name}'.", flush=True)
+    best_sc, switched_sc = core.ensure_populated_scene()
+    if switched_sc:
+        print(f"[IMPORT_BLEND] Note — scene aktif kosong, beralih otomatis ke scene '{best_sc.name}'.", flush=True)
 
     # Tangkap posisi kamera asli sebelum perubahan apa pun (untuk Case 10 Auto Front-Axis)
     orig_cam_pos = None

@@ -2,6 +2,16 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.26.0] — 2027-01-02
+
+### Fixed & Hardened (6 Perbaikan Sheared Instances/Curves, Auto-Split Safety, Multi-Scene Tools & Root-Drive Path)
+- **Preservasi Shear pada `Collection Instance` & Nested Instance (`import_blend_to_demo.py`):** `_realize_collection_instances()` kini memakai `use_base_parent=True` (hingga 4 pass untuk instance bersarang) serta menonaktifkan `instance_type = "NONE"` tanpa menghapus parent Empty terlebih dahulu, sehingga `Collection Instance` berskala non-seragam tetap menjaga matriks shear penuh saat di-bake di `_preserve_armatures_and_bake_parents()`.
+- **Preservasi Material Ber-Link `OBJECT` Saat Auto-Split (`import_blend_to_demo.py`):** `_try_auto_split_single_meshes()` kini merekam dan memulihkan slot material `link == "OBJECT"` baik setelah `o.data.copy()` maupun pada seluruh objek pecahan baru hasil `bpy.ops.mesh.separate()`, mencegah bagian pecahan kehilangan material aslinya menjadi `Mat_Import_Default`.
+- **Proteksi Sambungan Modifier Saat Auto-Split `MATERIAL` (`import_blend_to_demo.py`):** mencegah pemecahan `sep_type = "MATERIAL"` pada mesh 1-island terhubung yang memakai modifier sensitif sambungan (`SUBSURF`, `MULTIRES`, `SOLIDIFY`, `BEVEL`, `WELD`, `SKIN`, `REMESH`, `DECIMATE`) agar permukaan tidak sobek/membengkak di batas material (tetap memakai `DemoBuild` mulus).
+- **Preservasi Matrix Shear pada Objek `CURVE` 3D (`import_blend_to_demo.py`):** `_bake_residual_shear()` kini turut mendukung `obj.type == "CURVE"` (kurva 3D & kurva 2D planar XY) memakai `obj.data.transform()` dengan proteksi copy datablock & slot material `OBJECT`.
+- **Auto-Switch Multi-Scene Terpadu & Filter Lampu 0-Watt (`blender_demo_core.py` `v0.26.0`, `export_glb.py`, `render_hq.py`, `render_sheet.py`, `render_turntable.py`, `import_blend_to_demo.py`):** menambahkan `core.ensure_populated_scene()` agar seluruh skrip ekspor/render langsung otomatis beralih dari scene kosong ke scene berisi model 3D, serta mensyaratkan `energy > 0.01` saat mendeteksi `has_active_light`.
+- **Fix Path Root Drive Windows (`D:\`, `E:\`) di Studio (`main.mjs`):** menambahkan helper `isPathInsidePrefix()` (menghindari double backslash `D:\\`) di `resolveSafeProjectDir()`, `resolveSafePreviewFile()`, `handleCreateSampleDemo()`, dan `handleImportBlend()` sehingga proyek yang disimpan langsung di root drive Windows tidak lagi ditolak `HTTP 400`.
+
 ## [0.25.2] — 2027-01-02
 
 ### Fixed & Hardened (Preservasi Matrix Shear pada Parent Berskala Non-Seragam & Delta Transform)

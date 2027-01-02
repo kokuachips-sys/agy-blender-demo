@@ -281,7 +281,7 @@ jobs:
                     assert.ok(subProj && subProj.title === 'Right Title', 'title regex must not match subtitle=');
                     assert.ok(uiSrc22.includes('pluginVersionSub'), 'ui.html must bind dynamic #pluginVersionSub');
                     const impSrc23 = fs.readFileSync('skills/blender-guided-demo/scripts/import_blend_to_demo.py', 'utf8');
-                    assert.ok(impSrc23.includes('\x22META\x22') && impSrc23.includes('_count_scene_3d') && impSrc23.includes('if PLAN.get(\x22interior_mode\x22):'), 'import_blend_to_demo.py missing v0.23.0 META/multi-scene/interior_mode fixes');
+                    assert.ok(impSrc23.includes('\x22META\x22') && impSrc23.includes('ensure_populated_scene') && impSrc23.includes('if PLAN.get(\x22interior_mode\x22):'), 'import_blend_to_demo.py missing v0.23.0 META/multi-scene/interior_mode fixes');
                     // Regression tests (v0.24.0): multi-Metaball bake, model-only missing_textures, World missing-HDRI/unlinked & ViewLayer override reset
                     assert.ok(impSrc23.includes('_bake_metaballs_to_meshes') && impSrc23.includes('_collect_model_missing_textures'), 'import_blend_to_demo.py missing v0.24.0 Metaball bake or model-only missing_textures');
                     const coreSrc24 = fs.readFileSync('skills/blender-guided-demo/scripts/blender_demo_core.py', 'utf8');
@@ -301,6 +301,14 @@ jobs:
                     assert.ok(coreSrc24.includes('c.scale = (1.0, 1.0, 1.0)'), 'blender_demo_core.py must normalize camera scale');
                     // Regression tests (v0.25.2): matrix shear baking on non-uniform parent unparenting
                     assert.ok(impSrc23.includes('_bake_residual_shear') && impSrc23.includes('baked_shears') && impSrc23.includes('obj.data.transform('), 'import_blend_to_demo.py must preserve matrix shear via _bake_residual_shear');
+                    // Regression tests (v0.26.0): sheared collection instances, OBJECT-mat auto-split, subsurf material-split guard, 3D curve shear, unified multi-scene & root-drive prefix guard
+                    assert.ok(impSrc23.includes('use_base_parent=True') && impSrc23.includes('orig_obj_slots') && impSrc23.includes('seam_sensitive_mods') && impSrc23.includes('(\x22MESH\x22, \x22CURVE\x22)'), 'import_blend_to_demo.py missing v0.26.0 fixes');
+                    assert.ok(coreSrc24.includes('def ensure_populated_scene'), 'blender_demo_core.py must define ensure_populated_scene()');
+                    for (const scFile of ['export_glb.py', 'render_hq.py', 'render_sheet.py', 'render_turntable.py']) {
+                      const scTxt = fs.readFileSync('skills/blender-guided-demo/scripts/' + scFile, 'utf8');
+                      assert.ok(scTxt.includes('ensure_populated_scene'), scFile + ' must call core.ensure_populated_scene()');
+                    }
+                    assert.ok(mainSrc21.includes('function isPathInsidePrefix(') && !mainSrc21.includes('(base + path.sep)'), 'main.mjs must use root-drive safe isPathInsidePrefix()');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

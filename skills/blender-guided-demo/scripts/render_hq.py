@@ -223,7 +223,7 @@ def main():
     interior_mode = bool(plan_interior)
     bpy.ops.wm.open_mainfile(filepath=blend_path)
     core.exit_edit_mode()
-    sc = bpy.context.scene
+    sc, _ = core.ensure_populated_scene()
 
     # Pastikan semua lampu AREA tidak tampil sebagai kotak putih di kamera Cycles & hormati cutaway/cutter
     for obj in bpy.data.objects:
@@ -250,10 +250,16 @@ def main():
         and not o.hide_viewport
         and not o.name.startswith("Lantai_Studio")
     ]
-    has_active_light = any(o.type == "LIGHT" and not o.hide_render and not o.hide_viewport for o in sc.objects)
+    has_active_light = any(
+        o.type == "LIGHT"
+        and not o.hide_render
+        and not o.hide_viewport
+        and float(getattr(getattr(o, "data", None), "energy", 0.0) or 0.0) > 0.01
+        for o in sc.objects
+    )
 
     if sc.camera is None:
-        cam = bpy.data.objects.get("Kamera_Utama") or next((o for o in bpy.data.objects if o.type == "CAMERA"), None)
+        cam = bpy.data.objects.get("Kamera_Utama") or next((o for o in sc.objects if o.type == "CAMERA"), None)
         if cam is None:
             studio_col = core.ensure_collection("Studio")
             floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio")

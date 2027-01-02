@@ -185,7 +185,7 @@ def main():
     interior_mode = bool(plan_interior)
     bpy.ops.wm.open_mainfile(filepath=blend_path)
     core.exit_edit_mode()
-    sc = bpy.context.scene
+    sc, _ = core.ensure_populated_scene()
 
     for obj in bpy.data.objects:
         if obj.type == "LIGHT":
@@ -207,7 +207,13 @@ def main():
     center, size, radius, min_z = _compute_visible_bounds()
 
     # Fallback lampu & lantai otomatis jika .blend mentah belum memiliki pencahayaan (selaras front_axis!)
-    has_active_light = any(o.type == "LIGHT" and not o.hide_render and not o.hide_viewport for o in sc.objects)
+    has_active_light = any(
+        o.type == "LIGHT"
+        and not o.hide_render
+        and not o.hide_viewport
+        and float(getattr(getattr(o, "data", None), "energy", 0.0) or 0.0) > 0.01
+        for o in sc.objects
+    )
     if not has_active_light:
         model_col = bpy.data.collections.get("Model_Utama")
         targets = model_col if model_col is not None else [

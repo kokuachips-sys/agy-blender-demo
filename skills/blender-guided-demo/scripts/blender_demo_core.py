@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.25.2 — Hardening v13: Matrix Shear Preservation on Non-Uniform Parent Unparenting:
+Versi: 0.26.0 — Hardening v14: Sheared Instances/Curves, Auto-Split Safety, Multi-Scene Direct Tools & Root-Drive Path Guard:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.25.2"
+CORE_VERSION = "0.26.0"
 
 _I18N = {
     "id": {
@@ -534,6 +534,31 @@ def shortest_yaw_target(y0, y1):
     """Hitung sudut yaw tujuan terdekat dari y0 ke y1 (mencegah kamera berputar balik >180°)."""
     delta = (float(y1) - float(y0) + 180.0) % 360.0 - 180.0
     return float(y0) + delta
+
+
+def ensure_populated_scene():
+    """Jika scene aktif kosong namun objek 3D tampak berada di scene lain, beralih otomatis ke scene terpadat."""
+    def _count_scene_3d(sc):
+        cnt = 0
+        for o in sc.objects:
+            if o.hide_viewport or o.hide_render:
+                continue
+            if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META") or (
+                o.type == "EMPTY" and o.instance_type == "COLLECTION" and o.instance_collection is not None
+            ):
+                cnt += 1
+        return cnt
+
+    sc = bpy.context.scene
+    if _count_scene_3d(sc) == 0 and len(bpy.data.scenes) > 1:
+        best_sc = max(bpy.data.scenes, key=_count_scene_3d)
+        if _count_scene_3d(best_sc) > 0:
+            win = bpy.context.window or (bpy.context.window_manager.windows[0] if bpy.context.window_manager.windows else None)
+            if win is not None:
+                win.scene = best_sc
+                bpy.context.view_layer.update()
+                return best_sc, True
+    return sc, False
 
 
 # ---------------------------------------------------------------------------

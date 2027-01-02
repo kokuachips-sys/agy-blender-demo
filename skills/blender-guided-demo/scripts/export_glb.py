@@ -13,6 +13,12 @@ import sys
 
 import bpy
 
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+
+import blender_demo_core as core
+
 
 def _parse_args():
     if "--" not in sys.argv:
@@ -29,11 +35,8 @@ def main():
         raise SystemExit(f"[GLB_EXPORT] FAILED — file .blend tidak ditemukan: {blend_path}")
 
     bpy.ops.wm.open_mainfile(filepath=blend_path)
-    if bpy.context.mode != "OBJECT":
-        try:
-            bpy.ops.object.mode_set(mode="OBJECT")
-        except Exception:
-            pass
+    core.exit_edit_mode()
+    core.ensure_populated_scene()
 
     # Pilih objek model nyata saja (prioritaskan koleksi Model_Utama; singkirkan Studio, Light, Camera, Cutter_*)
     studio_col = bpy.data.collections.get("Studio")
