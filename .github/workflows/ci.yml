@@ -271,6 +271,17 @@ jobs:
                     assert.equal(missProj.missing_textures_count, 1, 'Expected missing_textures_count=1');
                     const uiSrc22 = fs.readFileSync('sidecars/blender_studio/ui.html', 'utf8');
                     assert.ok(uiSrc22.includes('tex hilang') && uiSrc22.includes('skipped_busy'), 'ui.html must render missing textures warning and skipped_busy notice');
+                    // Regression tests (v0.23.0): word-boundary title regex ignores subtitle=, dynamic #pluginVersionSub, & Python pipeline META/SRT/interior fixes
+                    const subDir = path.join(tmpOut, 'ci_subtitle_test');
+                    fs.mkdirSync(subDir, { recursive: true });
+                    fs.writeFileSync(path.join(subDir, 'model_demo.py'), 'subtitle = \x22WRONG_SUB\x22\nclass D:\n  def __init__(self):\n    super().__init__(title=\x22Right Title\x22, total_steps=12)\n', 'utf8');
+                    fs.writeFileSync(path.join(subDir, 'Jalankan Demo.bat'), '@echo off\n', 'utf8');
+                    const subOv = await (await fetch(base + '/api/overview')).json();
+                    const subProj = subOv.projects.find(x => x.slug === 'ci_subtitle_test');
+                    assert.ok(subProj && subProj.title === 'Right Title', 'title regex must not match subtitle=');
+                    assert.ok(uiSrc22.includes('pluginVersionSub'), 'ui.html must bind dynamic #pluginVersionSub');
+                    const impSrc23 = fs.readFileSync('skills/blender-guided-demo/scripts/import_blend_to_demo.py', 'utf8');
+                    assert.ok(impSrc23.includes('\x22META\x22') && impSrc23.includes('_count_scene_3d') && impSrc23.includes('if PLAN.get(\x22interior_mode\x22):'), 'import_blend_to_demo.py missing v0.23.0 META/multi-scene/interior_mode fixes');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

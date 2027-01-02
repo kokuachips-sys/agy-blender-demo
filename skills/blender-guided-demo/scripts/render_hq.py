@@ -124,36 +124,43 @@ def _configure_cycles(scene, samples, device_pref):
     return "CYCLES", dev_label
 
 
-def _infer_front_axis(blend_path):
+def _infer_meta(blend_path):
     p_dir = os.path.dirname(blend_path)
+    front = None
+    interior = None
+    cutaway_names = set()
     plan_path = os.path.join(p_dir, "import_plan.json")
     if os.path.isfile(plan_path):
         try:
             with open(plan_path, "r", encoding="utf-8-sig") as fh:
-                v = str(json.load(fh).get("front_axis", "")).strip().upper()
+                plan = json.load(fh)
+            v = str(plan.get("front_axis", "")).strip().upper()
             if v in ("-Y", "+Y", "+X", "-X"):
-                return v
+                front = v
+            interior = bool(plan.get("interior_mode"))
+            cutaway_names = {str(n) for n in (plan.get("cutaway_objects") or []) if isinstance(n, str)}
         except Exception:
             pass
-    demo_py = os.path.join(p_dir, "model_demo.py")
-    if os.path.isfile(demo_py):
-        try:
-            txt = open(demo_py, "r", encoding="utf-8").read(8192)
-            m = re.search(r'front_axis\s*=\s*["\']([+-][XY])["\']', txt)
-            if m:
-                return m.group(1).upper()
-        except Exception:
-            pass
-    return "-Y"
+    if not front:
+        demo_py = os.path.join(p_dir, "model_demo.py")
+        if os.path.isfile(demo_py):
+            try:
+                txt = open(demo_py, "r", encoding="utf-8").read(8192)
+                m = re.search(r'front_axis\s*=\s*["\']([+-][XY])["\']', txt)
+                if m:
+                    front = m.group(1).upper()
+            except Exception:
+                pass
+    return front or "-Y", interior, cutaway_names
 
 
-def _ensure_camera_clip_and_floor(cam, res_x, res_y, front_axis="-Y"):
+def _ensure_camera_clip_and_floor(cam, res_x, res_y, front_axis="-Y", interior_mode=False):
     """Pastikan clip kamera, orientasi/framing 16:9 & 9:16 (mikro s/d gedung), & cyclorama Lantai_Studio selaras ukuran model."""
     model_col = bpy.data.collections.get("Model_Utama")
     pool = list(model_col.all_objects) if model_col is not None else list(bpy.context.scene.objects)
     pts = []
     for o in pool:
-        if o.type in ("MESH", "CURVE", "SURFACE", "FONT") and not o.hide_render and not o.hide_viewport and o.bound_box:
+        if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META") and not o.hide_render and not o.hide_viewport and o.bound_box:
             if o.name.startswith("Lantai_Studio") or o.name.startswith("Cutter_") or bool(o.get("_demo_mod_support")):
                 continue
             mw = o.matrix_world
@@ -201,6 +208,10 @@ def _ensure_camera_clip_and_floor(cam, res_x, res_y, front_axis="-Y"):
             floor_obj.scale.y *= mult
         floor_obj.location.x = center.x
         floor_obj.location.y = center.y
+        min_z = float(mn.z)
+        want_fz = (0.0 if abs(min_z) <= 0.02 else min_z) - (0.025 if interior_mode else 0.0)
+        if abs(floor_obj.location.z - want_fz) > 0.05 or floor_obj.location.z > min_z + 0.01:
+            floor_obj.location.z = want_fz
 
 
 def main():
@@ -208,7 +219,10 @@ def main():
     if not os.path.isfile(blend_path):
         raise SystemExit(f"[HQ_RENDER] FAILED — file .blend tidak ditemukan: {blend_path}")
 
+    front_axis, plan_interior, cutaway_names = _infer_meta(blend_path)
+    interior_mode = bool(plan_interior)
     bpy.ops.wm.open_mainfile(filepath=blend_path)
+    core.exit_edit_mode()
     sc = bpy.context.scene
 
     # Pastikan semua lampu AREA tidak tampil sebagai kotak putih di kamera Cycles & hormati cutaway/cutter
@@ -218,19 +232,24 @@ def main():
                 obj.visible_camera = False
             except Exception:
                 pass
-        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")) or bool(obj.get("_demo_mod_support")):
+        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_mod_support")):
+            obj.hide_render = True
+            obj.hide_viewport = True
+        elif plan_interior is False and (bool(obj.get("_demo_cutaway")) or obj.name in cutaway_names):
+            obj.hide_render = False
+            obj.hide_viewport = False
+        elif (plan_interior is True and (bool(obj.get("_demo_cutaway")) or obj.name in cutaway_names)) or (plan_interior is None and bool(obj.get("_demo_cutaway"))):
             obj.hide_render = True
             obj.hide_viewport = True
 
     model_col = bpy.data.collections.get("Model_Utama")
     targets = model_col if model_col is not None else [
         o for o in sc.objects
-        if o.type in ("MESH", "CURVE", "SURFACE", "FONT")
+        if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
         and not o.hide_render
         and not o.hide_viewport
         and not o.name.startswith("Lantai_Studio")
     ]
-    front_axis = _infer_front_axis(blend_path)
     has_active_light = any(o.type == "LIGHT" and not o.hide_render and not o.hide_viewport for o in sc.objects)
 
     if sc.camera is None:
@@ -251,7 +270,7 @@ def main():
             core.setup_studio_stage(targets, studio_col, stage=stg, mat_floor=floor_mat if stg == "floor" else None, front_axis=front_axis)
 
     core.sanitize_render_scene(sc, sc.camera)
-    _ensure_camera_clip_and_floor(sc.camera, res_x, res_y, front_axis=front_axis)
+    _ensure_camera_clip_and_floor(sc.camera, res_x, res_y, front_axis=front_axis, interior_mode=interior_mode)
 
     engine_used, dev_label = _configure_cycles(sc, samples, device_pref)
     sc.render.resolution_x = res_x

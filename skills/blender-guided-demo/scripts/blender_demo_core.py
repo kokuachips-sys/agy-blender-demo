@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.22.0 — Hardening v8: X-Brace Geometry Fingerprint Audit, World=None Studio Fallback & Missing-Texture Visibility:
+Versi: 0.23.0 — Hardening v9: Non-Overlapping SRT Timestamps, Non-Grounded Studio Floor Z, Multi-Scene/Metaball/Interior-Light & Cutaway Parity:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.22.0"
+CORE_VERSION = "0.23.0"
 
 _I18N = {
     "id": {
@@ -445,7 +445,7 @@ def compute_bounds(targets, include_hidden=False):
     bpy.context.view_layer.update()
     pts = []
     for o in objs:
-        if o.name not in bpy.data.objects or o.type not in ("MESH", "CURVE", "SURFACE", "FONT"):
+        if o.name not in bpy.data.objects or o.type not in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
             continue
         if not include_hidden and o.hide_viewport:
             continue
@@ -682,7 +682,8 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
                 mult = want_size / cur_w
                 floor_obj.scale.x *= mult
                 floor_obj.scale.y *= mult
-        floor_obj.location = (center.x, center.y, 0.0)
+        floor_z = 0.0 if abs(b["min"].z) <= 0.02 else float(b["min"].z)
+        floor_obj.location = (center.x, center.y, floor_z)
         if mat_floor is not None:
             assign_material([floor_obj], mat_floor, replace=True)
         created.append(floor_obj)
@@ -761,7 +762,7 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
     objs = [
         o for o in _iter_target_objects(targets)
         if o.name in bpy.data.objects
-        and o.type in ("MESH", "CURVE", "SURFACE", "FONT")
+        and o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
         and not (o.hide_render and o.hide_viewport)
     ]
     bounds = compute_bounds(objs, include_hidden=False)
@@ -2121,7 +2122,7 @@ class DemoDirector:
         self.max_step_seen = max(self.max_step_seen, i_val)
         self.steps_seen.append(i_val)
         t0 = float(self._timeline_elapsed)
-        dur = max(0.4, float(self._active_phase_dur or 1.5))
+        dur = max(0.15, float(self._active_phase_dur or 1.5))
         self._srt_entries.append({
             "idx": i_val,
             "start": t0,
@@ -3126,9 +3127,18 @@ class DemoDirector:
             return txt.replace("-->", "→")
 
         srt_blocks = []
+        n_srt = len(self._srt_entries)
         for seq, item in enumerate(self._srt_entries, start=1):
-            t_start = _fmt_srt_time(item["start"])
-            t_end = _fmt_srt_time(max(item["start"] + 0.35, item["end"]))
+            s_ms = max(0, int(round(float(item["start"]) * 1000.0)))
+            e_ms = max(s_ms + 150, int(round(float(item["end"]) * 1000.0)))
+            if seq < n_srt:
+                nxt_ms = max(s_ms, int(round(float(self._srt_entries[seq]["start"]) * 1000.0)))
+                if nxt_ms >= s_ms + 40:
+                    e_ms = min(e_ms, nxt_ms - 20)
+                elif nxt_ms > s_ms:
+                    e_ms = min(e_ms, nxt_ms)
+            t_start = _fmt_srt_time(s_ms / 1000.0)
+            t_end = _fmt_srt_time(e_ms / 1000.0)
             step_hdr = _tr(self.lang, "step_fmt", idx=item["idx"], total=self.total_steps)
             clean_desc = _clean_sub_text(item["desc"])
             clean_sc = _clean_sub_text(item["shortcut"])

@@ -39,7 +39,8 @@ def _parse_args():
 def _infer_meta(blend_path, explicit_front):
     p_dir = os.path.dirname(blend_path)
     front = explicit_front
-    interior = False
+    interior = None
+    cutaway_names = set()
     plan_path = os.path.join(p_dir, "import_plan.json")
     if os.path.isfile(plan_path):
         try:
@@ -48,6 +49,7 @@ def _infer_meta(blend_path, explicit_front):
             if not front and plan.get("front_axis") in ("-Y", "+Y", "+X", "-X"):
                 front = plan["front_axis"]
             interior = bool(plan.get("interior_mode"))
+            cutaway_names = {str(n) for n in (plan.get("cutaway_objects") or []) if isinstance(n, str)}
         except Exception:
             pass
     if not front:
@@ -62,7 +64,7 @@ def _infer_meta(blend_path, explicit_front):
                     front = m.group(1).upper()
             except Exception:
                 pass
-    return front or "-Y", interior
+    return front or "-Y", interior, cutaway_names
 
 
 def main():
@@ -70,8 +72,10 @@ def main():
     if not os.path.isfile(blend_path):
         raise SystemExit(f"[SHEET_RENDER] FAILED — file .blend tidak ditemukan: {blend_path}")
 
-    front_axis, interior_mode = _infer_meta(blend_path, explicit_front)
+    front_axis, plan_interior, cutaway_names = _infer_meta(blend_path, explicit_front)
+    interior_mode = bool(plan_interior)
     bpy.ops.wm.open_mainfile(filepath=blend_path)
+    core.exit_edit_mode()
     sc = bpy.context.scene
 
     for obj in bpy.data.objects:
@@ -80,14 +84,20 @@ def main():
                 obj.visible_camera = False
             except Exception:
                 pass
-        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")) or bool(obj.get("_demo_mod_support")):
+        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_mod_support")):
+            obj.hide_render = True
+            obj.hide_viewport = True
+        elif plan_interior is False and (bool(obj.get("_demo_cutaway")) or obj.name in cutaway_names):
+            obj.hide_render = False
+            obj.hide_viewport = False
+        elif (plan_interior is True and (bool(obj.get("_demo_cutaway")) or obj.name in cutaway_names)) or (plan_interior is None and bool(obj.get("_demo_cutaway"))):
             obj.hide_render = True
             obj.hide_viewport = True
 
     model_col = bpy.data.collections.get("Model_Utama")
     targets = model_col if model_col is not None else [
         o for o in sc.objects
-        if o.type in ("MESH", "CURVE", "SURFACE", "FONT")
+        if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
         and not o.hide_render
         and not o.hide_viewport
         and not o.name.startswith("Lantai_Studio")
@@ -120,6 +130,10 @@ def main():
             floor_obj.scale.y *= mult
         floor_obj.location.x = b["center"].x
         floor_obj.location.y = b["center"].y
+        min_z = float(b["min"].z)
+        want_fz = (0.0 if abs(min_z) <= 0.02 else min_z) - (0.025 if interior_mode else 0.0)
+        if abs(floor_obj.location.z - want_fz) > 0.05 or floor_obj.location.z > min_z + 0.01:
+            floor_obj.location.z = want_fz
 
     core.sanitize_render_scene(sc, sc.camera)
     parent = os.path.dirname(out_png)

@@ -684,7 +684,29 @@ def _load_any_3d_source(src_path):
 
 def _inspect_and_prepare_source_blend(cfg):
     source_format = _load_any_3d_source(cfg["source_blend"])
+    core.exit_edit_mode()
     bpy.context.view_layer.update()
+
+    # Multi-scene fallback: jika scene aktif kosong namun model 3D berada di scene lain, beralih otomatis
+    def _count_scene_3d(sc):
+        cnt = 0
+        for o in sc.objects:
+            if o.hide_viewport or o.hide_render:
+                continue
+            if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META") or (
+                o.type == "EMPTY" and o.instance_type == "COLLECTION" and o.instance_collection is not None
+            ):
+                cnt += 1
+        return cnt
+
+    if _count_scene_3d(bpy.context.scene) == 0 and len(bpy.data.scenes) > 1:
+        best_sc = max(bpy.data.scenes, key=_count_scene_3d)
+        if _count_scene_3d(best_sc) > 0:
+            win = bpy.context.window or (bpy.context.window_manager.windows[0] if bpy.context.window_manager.windows else None)
+            if win is not None:
+                win.scene = best_sc
+                bpy.context.view_layer.update()
+                print(f"[IMPORT_BLEND] Note — scene aktif kosong, beralih otomatis ke scene '{best_sc.name}'.", flush=True)
 
     # Tangkap posisi kamera asli sebelum perubahan apa pun (untuk Case 10 Auto Front-Axis)
     orig_cam_pos = None
@@ -712,7 +734,7 @@ def _inspect_and_prepare_source_blend(cfg):
     def _gather_candidates(excl_names):
         found, skipped = [], []
         for obj in list(bpy.context.scene.objects):
-            if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT"):
+            if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
                 continue
             if obj.name in excl_names:
                 skipped.append(f"col:{obj.name}")
@@ -739,7 +761,7 @@ def _inspect_and_prepare_source_blend(cfg):
             print("[IMPORT_BLEND] Note — melonggarkan filter nama koleksi karena seluruh objek model berada di koleksi tersebut.", flush=True)
 
     if not kept_objs:
-        raise SystemExit("[IMPORT_BLEND] FAILED — tidak ditemukan objek 3D tampak (MESH/CURVE/SURFACE/FONT) di file ini.")
+        raise SystemExit("[IMPORT_BLEND] FAILED — tidak ditemukan objek 3D tampak (MESH/CURVE/SURFACE/FONT/META) di file ini.")
 
     # Case 2 & 7: Preservasi Armature, bake parent Empty/Mesh, & netralkan action/constraint/lock
     support_armatures, prep_stats = _preserve_armatures_and_bake_parents(kept_objs)
@@ -921,6 +943,33 @@ def _inspect_and_prepare_source_blend(cfg):
         sup["_demo_mod_support"] = True
         sup.hide_viewport = True
         sup.hide_render = True
+
+    # Bake matrix_world & lepas parent/constraint/delta pada lampu interior agar tidak jatuh ke koordinat lokal
+    for lt in sorted(interior_lights, key=_ancestor_depth):
+        mw_l = lt.matrix_world.copy()
+        lt.lock_location = (False, False, False)
+        lt.lock_rotation = (False, False, False)
+        lt.lock_scale = (False, False, False)
+        if lt.animation_data is not None:
+            lt.animation_data_clear()
+        for c in list(getattr(lt, "constraints", [])):
+            if c.type in _LOCKING_CONSTRAINT_TYPES:
+                lt.constraints.remove(c)
+        lt_has_delta = (
+            Vector(lt.delta_location).length > 1e-6
+            or (Vector(lt.delta_scale) - Vector((1.0, 1.0, 1.0))).length > 1e-6
+            or Vector(lt.delta_rotation_euler).length > 1e-6
+        )
+        if lt_has_delta:
+            lt.delta_location = (0.0, 0.0, 0.0)
+            lt.delta_scale = (1.0, 1.0, 1.0)
+            lt.delta_rotation_euler = (0.0, 0.0, 0.0)
+            lt.delta_rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        if lt.parent is not None:
+            lt.parent = None
+            lt.matrix_world = mw_l
+        elif lt_has_delta:
+            lt.matrix_world = mw_l
 
     if abs(shift_x) > 1e-6 or abs(shift_y) > 1e-6 or abs(shift_z) > 1e-6:
         shift_vec = Vector((shift_x, shift_y, shift_z))
@@ -1150,9 +1199,10 @@ def _inspect_and_prepare_source_blend(cfg):
     has_rich_emissive = emissive_count >= 5
     floor_col = (0.14, 0.155, 0.185, 1.0) if has_rich_emissive else (0.28, 0.30, 0.34, 1.0)
     floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio", color=floor_col, roughness=0.52 if has_rich_emissive else 0.64, overwrite=True)
-    floor_obj, _, _ = core.setup_auto_studio(preview_col, studio_tmp, mat_floor=floor_mat, front_axis=front_axis)
+    floor_obj, _, studio_b = core.setup_auto_studio(preview_col, studio_tmp, mat_floor=floor_mat, front_axis=front_axis)
     if interior_mode and floor_obj is not None:
-        floor_obj.location.z = -0.025  # hindari z-fighting dengan lantai ruangan interior
+        base_fz = 0.0 if abs(studio_b["min"].z) <= 0.02 else float(studio_b["min"].z)
+        floor_obj.location.z = base_fz - 0.025  # hindari z-fighting dengan lantai ruangan interior
 
     if has_rich_emissive and bpy.context.scene.world:
         nt = core.ensure_nodes(bpy.context.scene.world)
@@ -1304,11 +1354,12 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                 obj.hide_render = True
                 self.interior_lights.append(obj)
 
-        # Tandai objek cutaway (plafon/atap interior) agar validator & showcase mengenali statusnya
-        for nm in PLAN.get("cutaway_objects", []):
-            o = self.objs.get(nm)
-            if o is not None:
-                o["_demo_cutaway"] = True
+        # Tandai objek cutaway (plafon/atap interior) hanya bila mode interior aktif agar toggle Edit Bab dihormati
+        if PLAN.get("interior_mode"):
+            for nm in PLAN.get("cutaway_objects", []):
+                o = self.objs.get(nm)
+                if o is not None:
+                    o["_demo_cutaway"] = True
 
         self.clay_mat = matlib.make_plastic("__Demo_Clay__", color=(0.70, 0.72, 0.76, 1.0), roughness=0.55)
         self.default_mat = matlib.make_plastic("Mat_Import_Default", color=(0.74, 0.76, 0.80, 1.0), roughness=0.42)
@@ -1541,7 +1592,9 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                     lt.hide_render = False
                 fl = bpy.data.objects.get("Lantai_Studio")
                 if fl is not None:
-                    fl.location.z = -0.025
+                    fl_b = core.compute_bounds(self.col, include_hidden=False)
+                    base_fz = 0.0 if abs(fl_b["min"].z) <= 0.02 else float(fl_b["min"].z)
+                    fl.location.z = base_fz - 0.025
                 for nm in PLAN.get("cutaway_objects", []):
                     o = self.objs.get(nm)
                     if o is not None:

@@ -131,7 +131,7 @@ def main():
     if col is not None:
         hidden_real = [
             o.name for o in col.all_objects
-            if o.type in ("MESH", "CURVE", "SURFACE", "FONT")
+            if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
             and (o.hide_viewport or o.hide_render)
             and not o.name.startswith("Cutter_")
             and not bool(o.get("_demo_cutaway"))

@@ -2,6 +2,18 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.23.0] — 2027-01-02
+
+### Fixed & Hardened (8 Perbaikan SRT Overlap, Studio Floor Z, Lampu Interior, Cutaway Toggle, Multi-Scene, Metaball & Studio Regex)
+- **Timestamp Subtitle `.SRT` Bebas Overlap pada Kecepatan Tinggi (`blender_demo_core.py` `v0.23.0`):** `export_subtitles()` kini menghitung batas milidetik eksak dan menjepit `end` tiap blok agar selalu `< next_start` (`-20 ms`), menghilangkan 100% tumpang-tindih subtitle saat berjalan di kecepatan `2.5×–3.0×`.
+- **Elevasi `Lantai_Studio` Adaptif untuk Model Non-Grounded (`blender_demo_core.py`, `import_blend_to_demo.py`, `render_hq.py`, `render_sheet.py`, `render_turntable.py`):** `setup_studio_stage()` dan ketiga skrip renderer kini menempatkan lantai pada `0.0` (bila model grounded `|min_z| <= 2 cm`) atau tepat di `min_z` model (`min_z - 0.025` pada mode interior), mencegah lantai studio membelah model `auto_ground=False` di bawah `z=0` maupun melayang jauh di bawah ruangan bertingkat.
+- **Bake Transformasi Dunia Lampu Interior Ber-Parent (`import_blend_to_demo.py`):** lampu ruangan (`interior_lights`) yang sebelumnya berinduk ke `Empty`/rig kini di-bake `matrix_world` dan dibebaskan dari parent/constraint/action/delta sebelum objek helper dibersihkan, sehingga lampu tidak lagi jatuh ke koordinat lokal.
+- **Sinkronisasi Penuh Toggle `Mode Interior / Cutaway` dari `Edit Bab` (`import_blend_to_demo.py`, `render_sheet.py`, `render_hq.py`, `render_turntable.py`):** `model_demo.py` hanya menandai `_demo_cutaway` bila `interior_mode` aktif, dan seluruh skrip renderer membaca status `interior_mode` & `cutaway_objects` dari `import_plan.json` sehingga menonaktifkan mode interior langsung memulihkan plafon/atap pada Thumbnail, Cycles HQ, dan Turntable MP4.
+- **Lampu Fallback `render_turntable.py` Mengikuti `front_axis` (`render_turntable.py`):** mengekstrak `_infer_front_axis()` terpadu agar lampu fallback studio (`Lampu_Key`/`Fill`/`Rim`) pada `.blend` tanpa lampu menghadap sisi depan sebenarnya (`+Y`/`+X`/`-X`/`-Y`), selaras dengan sudut awal kamera turntable.
+- **Fallback Otomatis `.blend` Multi-Scene (`import_blend_to_demo.py`):** menambahkan `core.exit_edit_mode()` di awal impor & semua skrip renderer serta deteksi otomatis scene lain yang berisi objek 3D terbanyak bila scene aktif awal kosong.
+- **Dukungan Penuh Objek `METABALL` (`META`) Lintas Pipeline (`import_blend_to_demo.py`, `blender_demo_core.py`, `export_glb.py`, `run_headless_check.py`, `render_*.py`):** objek `META` kini terimpor, terukur bounding-box, teraudit, terender, dan terekspor ke GLB bersama `MESH`/`CURVE`/`SURFACE`/`FONT`.
+- **Perbaikan Regex Judul `main.mjs` & Sinkronisasi Label Versi (`main.mjs`, `ui.html`, `blender_demo_materials.py`, `SECURITY.md`):** menambahkan batas kata `\b` pada `extractPyStringLiteral()` agar variabel `subtitle = "..."` tidak lagi salah terbaca sebagai judul demo, mengikat subtitle versi engine `#pluginVersionSub` secara dinamis di `ui.html`, serta menyelaraskan docstring `blender_demo_materials.py` (`0.5.1`) & `SECURITY.md` (`v0.23.0`).
+
 ## [0.22.0] — 2026-12-31
 
 ### Fixed & Polished (4 Penyempurnaan Audit X-Brace, World=None Fallback & Notifikasi Studio)

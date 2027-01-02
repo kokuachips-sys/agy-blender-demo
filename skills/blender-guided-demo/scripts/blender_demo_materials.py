@@ -1,6 +1,6 @@
 """
 blender_demo_materials.py — Pustaka material prosedural PBR reusable untuk Blender 4.x / 5.x+.
-Versi: 0.5.0 — Zero dependensi eksternal, zero deprecation warning, Object-space mapping,
+Versi: 0.5.1 — Zero dependensi eksternal, zero deprecation warning, Object-space mapping,
                tex_scale multi-skala (5 cm – 10 m), kaca mode="thin" (BLENDED glossy anti-bercak EEVEE)
                vs mode="solid" (raytrace refraction), cat otomotif clearcoat+orange-peel+metallic_flakes,
                logam brushed anisotropic, serat karbon 2x2 twill (make_carbon_fiber), & plastik bertekstur.

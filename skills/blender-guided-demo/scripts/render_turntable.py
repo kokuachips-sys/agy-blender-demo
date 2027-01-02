@@ -93,7 +93,7 @@ def _compute_visible_bounds():
     for o in pool:
         if o.name in studio_names or o.name.startswith("Cutter_"):
             continue
-        if o.type not in ("MESH", "CURVE", "SURFACE", "FONT"):
+        if o.type not in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
             continue
         if o.hide_viewport or o.hide_render:
             continue
@@ -102,13 +102,13 @@ def _compute_visible_bounds():
             for c in o.bound_box:
                 pts.append(mw @ Vector(c))
     if not pts:
-        return Vector((0.0, 0.0, 0.5)), Vector((1.0, 1.0, 1.0)), 1.0
+        return Vector((0.0, 0.0, 0.5)), Vector((1.0, 1.0, 1.0)), 1.0, 0.0
     mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
     mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
     center = (mn + mx) * 0.5
     size = mx - mn
     radius = max(0.002, size.length * 0.5)
-    return center, size, radius
+    return center, size, radius, float(mn.z)
 
 
 def _freeze_scene_animations():
@@ -134,19 +134,23 @@ def _freeze_scene_animations():
     bpy.context.view_layer.update()
 
 
-def _detect_front_yaw(blend_path, explicit_front):
+def _infer_meta(blend_path, explicit_front):
     front = explicit_front
+    interior = None
+    cutaway_names = set()
     p_dir = os.path.dirname(blend_path)
-    if front is None:
-        plan_path = os.path.join(p_dir, "import_plan.json")
-        if os.path.isfile(plan_path):
-            try:
-                with open(plan_path, "r", encoding="utf-8-sig") as fh:
-                    v = str(json.load(fh).get("front_axis", "")).strip().upper()
-                if v in ("-Y", "+Y", "+X", "-X"):
-                    front = v
-            except Exception:
-                pass
+    plan_path = os.path.join(p_dir, "import_plan.json")
+    if os.path.isfile(plan_path):
+        try:
+            with open(plan_path, "r", encoding="utf-8-sig") as fh:
+                plan = json.load(fh)
+            v = str(plan.get("front_axis", "")).strip().upper()
+            if front is None and v in ("-Y", "+Y", "+X", "-X"):
+                front = v
+            interior = bool(plan.get("interior_mode"))
+            cutaway_names = {str(n) for n in (plan.get("cutaway_objects") or []) if isinstance(n, str)}
+        except Exception:
+            pass
     if front is None:
         demo_py = os.path.join(p_dir, "model_demo.py")
         if os.path.isfile(demo_py):
@@ -157,9 +161,17 @@ def _detect_front_yaw(blend_path, explicit_front):
                     front = m.group(1).upper()
             except Exception:
                 pass
-    front = front or "-Y"
+    return front or "-Y", interior, cutaway_names
+
+
+def _front_axis_to_yaw(front):
     base_map = {"-Y": 35.0, "+Y": 145.0, "+X": 125.0, "-X": 305.0}
-    return math.radians(base_map.get(front, 35.0))
+    return math.radians(base_map.get(str(front or "-Y").upper(), 35.0))
+
+
+def _detect_front_yaw(blend_path, explicit_front):
+    front, _, _ = _infer_meta(blend_path, explicit_front)
+    return _front_axis_to_yaw(front)
 
 
 def main():
@@ -169,7 +181,10 @@ def main():
     if not os.path.isfile(blend_path):
         raise SystemExit(f"[TURNTABLE] FAILED — file .blend tidak ditemukan: {blend_path}")
 
+    inferred_front, plan_interior, cutaway_names = _infer_meta(blend_path, cfg["front_axis"])
+    interior_mode = bool(plan_interior)
     bpy.ops.wm.open_mainfile(filepath=blend_path)
+    core.exit_edit_mode()
     sc = bpy.context.scene
 
     for obj in bpy.data.objects:
@@ -178,31 +193,36 @@ def main():
                 obj.visible_camera = False
             except Exception:
                 pass
-        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_cutaway")) or bool(obj.get("_demo_mod_support")):
+        if obj.name.startswith("Cutter_") or bool(obj.get("_demo_mod_support")):
+            obj.hide_render = True
+            obj.hide_viewport = True
+        elif plan_interior is False and (bool(obj.get("_demo_cutaway")) or obj.name in cutaway_names):
+            obj.hide_render = False
+            obj.hide_viewport = False
+        elif (plan_interior is True and (bool(obj.get("_demo_cutaway")) or obj.name in cutaway_names)) or (plan_interior is None and bool(obj.get("_demo_cutaway"))):
             obj.hide_render = True
             obj.hide_viewport = True
 
     _freeze_scene_animations()
-    center, size, radius = _compute_visible_bounds()
+    center, size, radius, min_z = _compute_visible_bounds()
 
-    # Fallback lampu & lantai otomatis jika .blend mentah belum memiliki pencahayaan (anti-video gelap!)
+    # Fallback lampu & lantai otomatis jika .blend mentah belum memiliki pencahayaan (selaras front_axis!)
     has_active_light = any(o.type == "LIGHT" and not o.hide_render and not o.hide_viewport for o in sc.objects)
     if not has_active_light:
         model_col = bpy.data.collections.get("Model_Utama")
         targets = model_col if model_col is not None else [
             o for o in sc.objects
-            if o.type in ("MESH", "CURVE", "SURFACE", "FONT")
+            if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
             and not o.hide_render
             and not o.hide_viewport
             and not o.name.startswith("Lantai_Studio")
         ]
         studio_col = core.ensure_collection("Studio")
         floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio")
-        inferred_front = cfg["front_axis"] or "-Y"
         for stg in ("floor", "key", "fill", "rim"):
             core.setup_studio_stage(targets, studio_col, stage=stg, mat_floor=floor_mat if stg == "floor" else None, front_axis=inferred_front)
 
-    start_yaw = _detect_front_yaw(blend_path, cfg["front_axis"])
+    start_yaw = _front_axis_to_yaw(inferred_front)
     elev = math.radians(cfg["pitch_deg"])
     lens_mm = 50.0
     sensor_w = 36.0
@@ -236,6 +256,9 @@ def main():
             floor_obj.scale.y *= mult
         floor_obj.location.x = center.x
         floor_obj.location.y = center.y
+        want_fz = (0.0 if abs(min_z) <= 0.02 else min_z) - (0.025 if interior_mode else 0.0)
+        if abs(floor_obj.location.z - want_fz) > 0.05 or floor_obj.location.z > min_z + 0.01:
+            floor_obj.location.z = want_fz
 
     # Buat pivot Empty + Kamera Turntable untuk loop 360° tanpa gimbal-lock
     pivot = bpy.data.objects.new("__Turntable_Pivot__", None)

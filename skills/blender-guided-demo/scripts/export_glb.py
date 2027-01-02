@@ -64,6 +64,7 @@ def main():
     selected_count = 0
     selected_names = set()
     selected_objs = []
+    meta_objs = []
     has_armature = False
     for obj in pool:
         if obj.name in studio_names:
@@ -72,9 +73,12 @@ def main():
             continue
         if obj.type == "ARMATURE":
             continue
-        if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT", "EMPTY"):
+        if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT", "META", "EMPTY"):
             continue
         if obj.hide_viewport or obj.hide_render:
+            continue
+        if obj.type == "META":
+            meta_objs.append(obj)
             continue
         try:
             obj.select_set(True)
@@ -83,6 +87,28 @@ def main():
             selected_objs.append(obj)
         except RuntimeError:
             pass
+
+    # Blender glTF exporter mengabaikan objek META secara diam-diam — konversi in-memory ke MESH agar ikut terekspor!
+    if meta_objs:
+        bpy.context.view_layer.update()
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        for m_obj in meta_objs:
+            try:
+                ev = m_obj.evaluated_get(depsgraph)
+                me = bpy.data.meshes.new_from_object(ev, preserve_all_data_layers=True, depsgraph=depsgraph)
+                if me is None or len(me.polygons) == 0:
+                    if me is not None:
+                        bpy.data.meshes.remove(me, do_unlink=True)
+                    continue
+                conv = bpy.data.objects.new(m_obj.name + "_ExportMesh", me)
+                conv.matrix_world = m_obj.matrix_world.copy()
+                bpy.context.scene.collection.objects.link(conv)
+                conv.select_set(True)
+                selected_count += 1
+                selected_names.add(conv.name)
+                selected_objs.append(conv)
+            except Exception:
+                pass
 
     # Pastikan semua Armature yang dirujuk mesh terekspor meski berada di luar koleksi Model_Utama (mis. scene root / Rig)
     for arm_name in sorted(referenced_armatures):
