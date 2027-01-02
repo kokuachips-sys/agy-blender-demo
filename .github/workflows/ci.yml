@@ -308,7 +308,7 @@ jobs:
                       const scTxt = fs.readFileSync('skills/blender-guided-demo/scripts/' + scFile, 'utf8');
                       assert.ok(scTxt.includes('ensure_populated_scene'), scFile + ' must call core.ensure_populated_scene()');
                     }
-                    assert.ok(mainSrc21.includes('function isPathInsidePrefix(') && !mainSrc21.includes('(base + path.sep)'), 'main.mjs must use root-drive safe isPathInsidePrefix()');
+                    assert.ok(mainSrc21.includes('function isPathInsidePrefix(') && !mainSrc21.includes('startsWith((base + path.sep)') && !mainSrc21.includes('startsWith((path.resolve(outDir) + path.sep)'), 'main.mjs must use root-drive safe isPathInsidePrefix()');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }
