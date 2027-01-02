@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.23.0 — Hardening v9: Non-Overlapping SRT Timestamps, Non-Grounded Studio Floor Z, Multi-Scene/Metaball/Interior-Light & Cutaway Parity:
+Versi: 0.24.0 — Hardening v10: Missing-HDRI/Unlinked World Guard, ViewLayer Override Reset, Multi-Metaball Bake & Model-Only Missing-Tex Audit:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.23.0"
+CORE_VERSION = "0.24.0"
 
 _I18N = {
     "id": {
@@ -949,12 +949,29 @@ def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
     rd.pixel_aspect_y = 1.0
     rd.use_sequencer = False
     rd.use_compositing = False
+    if hasattr(rd, "use_overwrite"):
+        rd.use_overwrite = True
+    if hasattr(rd, "use_placeholder"):
+        rd.use_placeholder = False
     if hasattr(rd, "use_multiview"):
         rd.use_multiview = False
     if hasattr(rd, "film_transparent"):
         rd.film_transparent = False
     if hasattr(rd, "use_simplify"):
         rd.use_simplify = False
+
+    # Bersihkan View Layer material/world override agar .blend clay-override tidak menimpa seluruh material asli
+    for vl in getattr(sc, "view_layers", []):
+        try:
+            if getattr(vl, "material_override", None) is not None:
+                vl.material_override = None
+        except Exception:
+            pass
+        try:
+            if getattr(vl, "world_override", None) is not None:
+                vl.world_override = None
+        except Exception:
+            pass
 
     # Pastikan output gambar siap untuk PNG (Blender 5.x menolak file_format='PNG' bila media_type=='VIDEO'!) & tidak terjebak BW
     ims = getattr(rd, "image_settings", None)
@@ -1010,16 +1027,50 @@ def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
                 bg_w.inputs["Strength"].default_value = 0.85
         except Exception:
             world = None
-    # Lepas World Volume (Volume Scatter/Absorption) agar kabut gelap .blend pihak ketiga tidak menelan studio
+    # Lepas World Volume (kabut gelap) & perbaiki World unlinked atau HDRI hilang (anti latar hitam/ungu magenta!)
+    def _tree_has_missing_image(tree, seen=None):
+        if tree is None:
+            return False
+        if seen is None:
+            seen = set()
+        ptr = tree.as_pointer()
+        if ptr in seen:
+            return False
+        seen.add(ptr)
+        for nd in getattr(tree, "nodes", []):
+            if nd.type in ("TEX_ENVIRONMENT", "TEX_IMAGE"):
+                im = getattr(nd, "image", None)
+                if im is not None and im.source in ("FILE", "SEQUENCE") and im.packed_file is None:
+                    fp = getattr(im, "filepath", "")
+                    if not fp or not os.path.isfile(bpy.path.abspath(fp)):
+                        return True
+            elif nd.type == "GROUP" and getattr(nd, "node_tree", None) is not None:
+                if _tree_has_missing_image(nd.node_tree, seen):
+                    return True
+        return False
+
     if world is not None:
-        nt = getattr(world, "node_tree", None)
+        nt = ensure_nodes(world)
         if nt is not None:
             out_w = find_node_by_type(nt, "World Output", "OUTPUT_WORLD")
-            if out_w is not None:
-                vol_in = out_w.inputs.get("Volume")
-                if vol_in is not None and vol_in.is_linked:
-                    for lk in list(vol_in.links):
+            if out_w is None:
+                out_w = nt.nodes.new("ShaderNodeOutputWorld")
+            vol_in = out_w.inputs.get("Volume")
+            if vol_in is not None and vol_in.is_linked:
+                for lk in list(vol_in.links):
+                    nt.links.remove(lk)
+            surf_in = out_w.inputs.get("Surface")
+            need_neutral_bg = (surf_in is not None and not surf_in.is_linked) or _tree_has_missing_image(nt)
+            if need_neutral_bg and surf_in is not None:
+                try:
+                    for lk in list(surf_in.links):
                         nt.links.remove(lk)
+                    bg_fb = nt.nodes.new("ShaderNodeBackground")
+                    bg_fb.inputs["Color"].default_value = (0.19, 0.21, 0.24, 1.0)
+                    bg_fb.inputs["Strength"].default_value = 0.85
+                    nt.links.new(bg_fb.outputs["Background"], surf_in)
+                except Exception:
+                    pass
 
     # Normalkan kamera: lepas parent rig/constraint/action/delta/ORTHO/lens shift/DOF (tetap hormati __Turntable_Pivot__)
     c = cam or sc.camera

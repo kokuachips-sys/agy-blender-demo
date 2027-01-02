@@ -321,6 +321,93 @@ def _pack_and_localize_assets():
     return packed_count, missing_textures
 
 
+def _collect_model_missing_textures(model_objs):
+    """Hitung tekstur eksternal yang benar-benar hilang pada material objek model (abaikan HDRI World lama/objek buangan)."""
+    missing = []
+    seen_names = set()
+    seen_trees = set()
+
+    def _walk_tree(tree):
+        if tree is None:
+            return
+        ptr = tree.as_pointer()
+        if ptr in seen_trees:
+            return
+        seen_trees.add(ptr)
+        for nd in getattr(tree, "nodes", []):
+            if nd.type in ("TEX_IMAGE", "TEX_ENVIRONMENT"):
+                im = getattr(nd, "image", None)
+                if im is None or im.source not in ("FILE", "SEQUENCE") or not im.filepath or im.packed_file is not None:
+                    continue
+                abs_p = bpy.path.abspath(im.filepath)
+                if not os.path.isfile(abs_p):
+                    lbl = os.path.basename(abs_p) or im.name
+                    if lbl not in seen_names:
+                        seen_names.add(lbl)
+                        missing.append(lbl)
+            elif nd.type == "GROUP" and getattr(nd, "node_tree", None) is not None:
+                _walk_tree(nd.node_tree)
+
+    for obj in model_objs:
+        for slot in getattr(obj, "material_slots", []):
+            mat = slot.material
+            if mat is not None:
+                _walk_tree(getattr(mat, "node_tree", None))
+        data = getattr(obj, "data", None)
+        if data is not None and hasattr(data, "materials"):
+            for mat in data.materials:
+                if mat is not None:
+                    _walk_tree(getattr(mat, "node_tree", None))
+    return missing
+
+
+def _bake_metaballs_to_meshes(kept_objs):
+    """Konversi keluarga META (Mball + Mball.001) menjadi MESH utuh sebelum pemfilteran agar anggota keluarga tidak hilang."""
+    meta_objs = [o for o in kept_objs if o.name in bpy.data.objects and o.type == "META"]
+    if not meta_objs:
+        return kept_objs
+
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    baked_map = {}
+    for m_obj in meta_objs:
+        try:
+            ev = m_obj.evaluated_get(dg)
+            me = bpy.data.meshes.new_from_object(ev, preserve_all_data_layers=True, depsgraph=dg)
+            if me is None or len(me.vertices) == 0 or len(me.polygons) == 0:
+                if me is not None:
+                    bpy.data.meshes.remove(me, do_unlink=True)
+                continue
+            baked = bpy.data.objects.new(m_obj.name + "__MetaBaked__", me)
+            baked.matrix_world = m_obj.matrix_world.copy()
+            core.set_smooth(baked)
+            cols = list(m_obj.users_collection) or [bpy.context.scene.collection]
+            for c in cols:
+                if baked.name not in c.objects:
+                    c.objects.link(baked)
+            for idx_s, slot in enumerate(getattr(m_obj, "material_slots", [])):
+                if idx_s < len(baked.material_slots) and slot.link == "OBJECT":
+                    baked.material_slots[idx_s].link = "OBJECT"
+                    baked.material_slots[idx_s].material = slot.material
+            baked_map[m_obj.name] = (baked, m_obj.name)
+        except Exception as exc:
+            print(f"[IMPORT_BLEND] Note bake META ({m_obj.name}): {exc}", flush=True)
+
+    non_meta_objs = [o for o in kept_objs if o.name in bpy.data.objects and o.type != "META"]
+
+    # Hapus seluruh objek META asli hanya SETELAH semua mother selesai dievaluasi, lalu kembalikan nama aslinya
+    for m_obj in meta_objs:
+        if m_obj.name in bpy.data.objects:
+            bpy.data.objects.remove(m_obj, do_unlink=True)
+    baked_list = []
+    for baked, orig_name in baked_map.values():
+        baked.name = orig_name
+        baked_list.append(baked)
+    bpy.context.view_layer.update()
+
+    return non_meta_objs + baked_list
+
+
 def _realize_collection_instances(excluded_col_objs):
     """Case 6: Realisasikan Collection Instance (Empty instance_type='COLLECTION') menjadi objek nyata."""
     instancers = [
@@ -767,6 +854,9 @@ def _inspect_and_prepare_source_blend(cfg):
     support_armatures, prep_stats = _preserve_armatures_and_bake_parents(kept_objs)
     arm_names = {a.name for a in support_armatures}
 
+    # Bake keluarga Multi-Metaball (Mball + Mball.001) menjadi MESH utuh sebelum filter/split agar bentuk tetap 100% utuh
+    kept_objs = _bake_metaballs_to_meshes(kept_objs)
+
     # Case 3: Auto-split jika model hanya 1-3 objek utuh (joined mesh)
     split_mode = None
     if cfg["auto_split"]:
@@ -1032,6 +1122,9 @@ def _inspect_and_prepare_source_blend(cfg):
     except Exception:
         pass
     bpy.context.view_layer.update()
+
+    # Hitung ulang tekstur hilang khusus milik objek model yang dipertahankan (abaikan HDRI World lama/objek buangan!)
+    missing_textures = _collect_model_missing_textures(kept_final_objs)
 
     # Simpan source_model.blend yang sudah bersih, ter-pack teksturnya, ter-ground & terpusat (atomic!)
     out_dir = cfg["out_dir"]

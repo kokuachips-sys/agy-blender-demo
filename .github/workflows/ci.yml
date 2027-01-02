@@ -282,6 +282,10 @@ jobs:
                     assert.ok(uiSrc22.includes('pluginVersionSub'), 'ui.html must bind dynamic #pluginVersionSub');
                     const impSrc23 = fs.readFileSync('skills/blender-guided-demo/scripts/import_blend_to_demo.py', 'utf8');
                     assert.ok(impSrc23.includes('\x22META\x22') && impSrc23.includes('_count_scene_3d') && impSrc23.includes('if PLAN.get(\x22interior_mode\x22):'), 'import_blend_to_demo.py missing v0.23.0 META/multi-scene/interior_mode fixes');
+                    // Regression tests (v0.24.0): multi-Metaball bake, model-only missing_textures, World missing-HDRI/unlinked & ViewLayer override reset
+                    assert.ok(impSrc23.includes('_bake_metaballs_to_meshes') && impSrc23.includes('_collect_model_missing_textures'), 'import_blend_to_demo.py missing v0.24.0 Metaball bake or model-only missing_textures');
+                    const coreSrc24 = fs.readFileSync('skills/blender-guided-demo/scripts/blender_demo_core.py', 'utf8');
+                    assert.ok(coreSrc24.includes('material_override = None') && coreSrc24.includes('_tree_has_missing_image') && coreSrc24.includes('use_overwrite = True'), 'blender_demo_core.py missing v0.24.0 render sanitization guards');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

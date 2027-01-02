@@ -2,6 +2,15 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.24.0] — 2027-01-02
+
+### Fixed & Hardened (5 Perbaikan Multi-Metaball Bake, Anti-Magenta Missing HDRI, ViewLayer Override Reset & Model-Only Missing-Tex)
+- **Bake Keluarga Multi-Metaball Menjadi Mesh Utuh Saat Import (`import_blend_to_demo.py`):** menambahkan `_bake_metaballs_to_meshes()` yang mengevaluasi seluruh mother `META` selagi anggota keluarga (`Mball.001`, dst.) masih aktif lalu mengonversinya menjadi `MESH` nyata (lengkap dengan transformasi dunia, koleksi, & slot material `DATA`/`OBJECT`), mencegah sculpt multi-metaball terpotong setengah saat filter `empty_geom`.
+- **Proteksi Latar Ungu/Magenta pada World HDRI Hilang (`blender_demo_core.py` `v0.24.0`):** `sanitize_render_scene()` kini memeriksa seluruh node `TEX_ENVIRONMENT` / `TEX_IMAGE` di `world.node_tree` (termasuk di dalam Shader Group) dan otomatis mengganti `World Output -> Surface` ke `Background` studio netral `(0.19, 0.21, 0.24)` bila file HDRI eksternal hilang.
+- **Audit `missing_textures` Khusus Material Objek Model (`import_blend_to_demo.py`):** menambahkan `_collect_model_missing_textures()` agar peringatan `N tex hilang` di `import_plan.json` dan kartu Galeri hanya menghitung tekstur hilang pada material milik objek model yang dipertahankan (tidak lagi memicu peringatan palsu dari HDRI World lama atau objek buangan).
+- **Reset `view_layer.material_override` / `world_override` & Enforcing `use_overwrite=True` (`blender_demo_core.py` `v0.24.0`):** `sanitize_render_scene()` kini membersihkan `material_override`/`world_override` pada semua `view_layers` serta menyetel `use_overwrite=True` & `use_placeholder=False`, mencegah render clay-override menimpa seluruh material asli maupun render animasi gagal menimpa file lama.
+- **Perbaikan Otomatis `World Output -> Surface` Unlinked (`blender_demo_core.py` `v0.24.0`):** jika `.blend` pihak ketiga memiliki `World` dengan soket `Surface` terputus, `sanitize_render_scene()` otomatis menautkannya ke `ShaderNodeBackground` studio netral agar tidak merender latar hitam pekat.
+
 ## [0.23.0] — 2027-01-02
 
 ### Fixed & Hardened (8 Perbaikan SRT Overlap, Studio Floor Z, Lampu Interior, Cutaway Toggle, Multi-Scene, Metaball & Studio Regex)
