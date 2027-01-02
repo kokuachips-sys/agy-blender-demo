@@ -98,7 +98,8 @@ jobs:
       - name: Smoke-test Blender Demo Studio HTTP API
         shell: pwsh
         run: |
-          node -e "
+          $smokeScript = Join-Path $env:TEMP 'agy_studio_smoke.cjs'
+          @'
             const { spawn } = require('node:child_process');
             const assert = require('node:assert/strict');
             const port = 24291;
@@ -376,4 +377,10 @@ jobs:
                 child.kill('SIGTERM');
               }
             })().catch(err => { console.error(err); process.exit(1); });
-          "
+          '@ | Set-Content -Path $smokeScript -Encoding UTF8
+          try {
+            node $smokeScript
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -LiteralPath $smokeScript -Force -ErrorAction SilentlyContinue
+          }
