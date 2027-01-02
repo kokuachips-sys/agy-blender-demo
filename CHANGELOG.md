@@ -2,6 +2,14 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.30.1] — 2027-01-02
+
+### Fixed & Hardened (4 Perbaikan Paritas Ekspor GLB, Restorasi Engine/Clip, Lightbox/Edit-Bab UI & Konsistensi Overwrite)
+- **Filter `Lantai_Studio` & Pemulihan `cutaway_objects` `import_plan.json` (`export_glb.py`):** mengecualikan `Lantai_Studio*` secara eksplisit meski berada di luar koleksi `Studio` (konsisten dengan `render_hq.py`, `render_sheet.py`, & `render_turntable.py`) serta membaca `cutaway_objects` dari `import_plan.json` agar plafon/atap tetap utuh walau mengekspor `source_model.blend`.
+- **Restorasi `sc.render.engine` & `cam.data.clip_start/clip_end` (`blender_demo_core.py` `v0.30.1`):** `render_4angle_contact_sheet()` dan `render_detail_shot()` kini turut memulihkan render engine asli (mis. `CYCLES`) serta jarak clip kamera di blok `finally`.
+- **Anti-Flash Async Lightbox, Anti-Macet Drag `Edit Bab`, & Bersih Banner Status (`sidecars/blender_studio/ui.html`):** menambahkan token pembatalan `state.lightboxToken` + `imgEl.removeAttribute('src')` saat menutup/berpindah proyek di Lightbox, menambahkan guard `pointercancel`/`mouseleave`/input `pointerdown` agar `row.draggable` tidak macet pada `<input data-ctitle>`, serta menghapus banner `checkResults`/`srtResults` usang setelah perubahan bab disimpan.
+- **Konsistensi `--lang` Import Step 2 & Bersih Artefak Root Overwrite (`sidecars/blender_studio/main.mjs`):** meneruskan `--lang=${settings.language || 'id'}` ke langkah `run_headless_check.py --export-srt` di `handleImportBlend()` serta menghapus sisa legacy root (`contact_sheet.png`, `contact_sheet_detail.png`, `ui_calibration_preview.png`) di `cleanupStaleProjectArtifacts()`.
+
 ## [0.30.0] — 2027-01-02
 
 ### Fixed & Hardened (8 Perbaikan Auto-Director: Anti Emisi Hitam `.obj`, Rotasi Mekanis Ruang Dunia, 6 Sakelar Studio, Shader Cycles, Kurva 2D/Shared & UI `Edit Bab`)

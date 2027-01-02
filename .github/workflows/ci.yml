@@ -344,6 +344,14 @@ jobs:
                     const dedupOv = await (await fetch(base + '/api/overview')).json();
                     const dedupProj = dedupOv.projects.find(x => x.slug === 'ci_demo');
                     assert.ok(dedupProj.extra_renders.includes('renders/contact_sheet.png') && !dedupProj.extra_renders.includes('contact_sheet.png'), 'scanProjects must not duplicate root contact_sheet.png when renders/contact_sheet.png exists');
+                    // Regression tests (v0.30.1): GLB loose Lantai_Studio/plan cutaway, core engine/clip restore, ui.html lightboxToken/drag guards, & main.mjs import --lang/root cleanup
+                    assert.ok(glbSrc27.includes('plan_cutaway_names') && glbSrc27.includes('startswith(\x22Lantai_Studio\x22)'), 'export_glb.py missing v0.30.1 loose Lantai_Studio filter or import_plan.json cutaway restore');
+                    assert.ok(coreSrc24.includes('orig_engine = sc.render.engine') && coreSrc24.includes('cam.data.clip_start = orig_clip_s'), 'blender_demo_core.py missing v0.30.1 render engine & clip restore');
+                    assert.ok(uiSrc22.includes('lightboxToken: 0') && uiSrc22.includes('state.lightboxToken === reqToken') && uiSrc22.includes('pointercancel') && uiSrc22.includes('state.checkResults.delete(ep.slug)'), 'ui.html missing v0.30.1 lightboxToken, drag guard, or Edit Bab cache clear');
+                    assert.ok(mainSrc21.includes('contact_sheet_detail.png') && mainSrc21.includes('ui_calibration_preview.png'), 'main.mjs cleanupStaleProjectArtifacts missing legacy root cleanup');
+                    const impIdx301 = mainSrc21.indexOf('async function handleImportBlend(');
+                    const impSlice301 = mainSrc21.slice(impIdx301, impIdx301 + 6500);
+                    assert.ok(impSlice301.slice(impSlice301.indexOf('--save-blend'), impSlice301.indexOf('--save-blend') + 50).includes('--lang='), 'main.mjs handleImportBlend missing --lang on Step 2');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

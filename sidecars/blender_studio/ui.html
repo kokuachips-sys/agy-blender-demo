@@ -775,11 +775,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.30.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.30.1</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine <span id="pluginVersionSub">v0.30.0</span> &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine <span id="pluginVersionSub">v0.30.1</span> &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -815,7 +815,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> <span id="pluginVersionCoreDesc">v0.30.0</span> tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> <span id="pluginVersionCoreDesc">v0.30.1</span> tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -1195,6 +1195,7 @@
     confirmUpdate: false,
     calibration: null,
     previewCache: new Map(),
+    lightboxToken: 0,
     lastAutoImpTitle: '',
     lastAutoImpSlug: '',
   };
@@ -1263,7 +1264,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    const verText = 'v' + (ov.plugin?.version || '0.30.0');
+    const verText = 'v' + (ov.plugin?.version || '0.30.1');
     document.getElementById('pluginVersion').textContent = verText;
     const verSub = document.getElementById('pluginVersionSub');
     if (verSub) verSub.textContent = verText;
@@ -1427,22 +1428,25 @@
     const tabsEl = document.getElementById('lightboxTabs');
     const imgEl = document.getElementById('lightboxImg');
     const vidEl = document.getElementById('lightboxVideo');
+    const reqToken = ++state.lightboxToken;
     vidEl.pause();
     vidEl.removeAttribute('src');
     vidEl.style.display = 'none';
+    imgEl.removeAttribute('src');
     imgEl.style.display = 'block';
 
     const loadActive = async (rel) => {
       activeFile = rel;
+      imgEl.removeAttribute('src');
       titleEl.textContent = project.title + ' — ' + prettifyRenderLabel(rel);
       tabsEl.querySelectorAll('.chip-btn').forEach((b) => {
         b.classList.toggle('active', b.dataset.render === rel);
       });
       try {
         const dataUrl = await fetchPreviewDataUrl(project.slug, rel);
-        if (activeFile === rel) imgEl.src = dataUrl;
+        if (state.lightboxToken === reqToken && activeFile === rel) imgEl.src = dataUrl;
       } catch (err) {
-        if (activeFile === rel) showToast('Gagal memuat gambar: ' + err.message, 'err');
+        if (state.lightboxToken === reqToken && activeFile === rel) showToast('Gagal memuat gambar: ' + err.message, 'err');
       }
     };
 
@@ -1463,7 +1467,9 @@
     const tabsEl = document.getElementById('lightboxTabs');
     const imgEl = document.getElementById('lightboxImg');
     const vidEl = document.getElementById('lightboxVideo');
+    const reqToken = ++state.lightboxToken;
     tabsEl.innerHTML = '';
+    imgEl.removeAttribute('src');
     imgEl.style.display = 'none';
     vidEl.style.display = 'block';
     titleEl.textContent = project.title + ' — Turntable 360° MP4';
@@ -1471,13 +1477,14 @@
     try {
       if (window.sidecar && typeof window.sidecar.fetch === 'function') {
         const res = await api('/api/project-video', 'POST', { project: project.slug });
+        if (state.lightboxToken !== reqToken) return;
         vidEl.src = res.dataUrl;
       } else {
         vidEl.src = '/api/video?project=' + encodeURIComponent(project.slug) + '&t=' + Date.now();
       }
       vidEl.play().catch(() => {});
     } catch (err) {
-      showToast('Gagal memutar MP4: ' + err.message, 'err');
+      if (state.lightboxToken === reqToken) showToast('Gagal memutar MP4: ' + err.message, 'err');
     }
   }
 
@@ -1543,7 +1550,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.30.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.30.1')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -2177,6 +2184,9 @@
   });
 
   const closeLightbox = () => {
+    state.lightboxToken += 1;
+    const imgEl = document.getElementById('lightboxImg');
+    if (imgEl) imgEl.removeAttribute('src');
     const vidEl = document.getElementById('lightboxVideo');
     if (vidEl) {
       vidEl.pause();
@@ -2231,6 +2241,10 @@
     }).join('');
 
     container.querySelectorAll('[data-ctitle]').forEach((inp) => {
+      inp.addEventListener('pointerdown', () => {
+        const r = inp.closest('.plan-chap-row');
+        if (r) r.draggable = false;
+      });
       inp.addEventListener('input', () => {
         const i = Number(inp.dataset.ctitle);
         if (chaps[i]) chaps[i].title = inp.value;
@@ -2252,7 +2266,9 @@
       if (handle) {
         handle.addEventListener('pointerdown', () => { row.draggable = true; });
         handle.addEventListener('pointerup', () => { row.draggable = false; });
+        handle.addEventListener('pointercancel', () => { row.draggable = false; });
       }
+      row.addEventListener('mouseleave', () => { if (dragFrom < 0) row.draggable = false; });
       row.addEventListener('dragstart', (e) => {
         dragFrom = Number(row.dataset.cidx);
         if (e.dataTransfer) e.dataTransfer.setData('text/plain', String(dragFrom));
@@ -2316,6 +2332,8 @@
         interior_mode: document.getElementById('planInterior').checked,
         chapters: ep.plan.chapters,
       });
+      state.checkResults.delete(ep.slug);
+      state.srtResults.delete(ep.slug);
       state.overview.projects = res.projects;
       renderProjects();
       closePlanModal();
@@ -2337,7 +2355,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.30.0'}.json`;
+      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.30.1'}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -2448,6 +2466,8 @@
   document.getElementById('btnSyncAllRuntime').addEventListener('click', async () => {
     try {
       const res = await api('/api/projects/sync-runtime', 'POST', { all: true });
+      state.checkResults.delete(ep.slug);
+      state.srtResults.delete(ep.slug);
       state.overview.projects = res.projects;
       renderProjects();
       const skipped = Array.isArray(res.skipped_busy) ? res.skipped_busy.length : 0;

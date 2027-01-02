@@ -2,7 +2,7 @@
 import_blend_to_demo.py — Konverter universal file .blend buatan sendiri menjadi proyek demo
 terpandu agy-blender-demo 100% portabel (berjalan penuh di background --background tanpa GUI!).
 
-Versi 0.12.0 — Universal Cinematic Auto-Director & Hardening v17 (v0.30.0):
+Versi 0.12.1 — Universal Cinematic Auto-Director & Hardening v18 (v0.30.1):
   1. Auto-Pack Tekstur Eksternal & Localize Library: cegah model berubah pink magenta saat portabel.
   2. Preservasi Parent EMPTY & ARMATURE: bake transform Empty GLB/FBX & pertahankan pose karakter rigged.
   3. Single Joined Mesh Auto-Split / Face-by-Face Mesh Build: pecah bagian loose/material atau pakai DemoBuild.

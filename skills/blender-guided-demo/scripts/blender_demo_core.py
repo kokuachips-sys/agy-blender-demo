@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.30.0 — Hardening v17: World-Space Mechanical Rotations, Shared Curve Decoupling, .OBJ Emission & Feature Toggles:
+Versi: 0.30.1 — Hardening v18: Render Engine/Clip Restore, GLB Lantai/Cutaway Parity & Studio Lightbox/Edit-Bab Polish:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.30.0"
+CORE_VERSION = "0.30.1"
 
 _I18N = {
     "id": {
@@ -1307,6 +1307,9 @@ def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine=
     sanitize_render_scene(sc, cam)
     orig_loc = cam.location.copy()
     orig_rot = cam.rotation_euler.copy()
+    orig_clip_s = float(getattr(cam.data, "clip_start", 0.1)) if cam.data is not None else 0.1
+    orig_clip_e = float(getattr(cam.data, "clip_end", 1000.0)) if cam.data is not None else 1000.0
+    orig_engine = sc.render.engine
     orig_rx, orig_ry, orig_pct = sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage
 
     b = compute_bounds(targets, include_hidden=False)
@@ -1383,6 +1386,10 @@ def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine=
     finally:
         cam.location = orig_loc
         cam.rotation_euler = orig_rot
+        if cam.data is not None:
+            cam.data.clip_start = orig_clip_s
+            cam.data.clip_end = orig_clip_e
+        sc.render.engine = orig_engine
         sc.render.resolution_x = orig_rx
         sc.render.resolution_y = orig_ry
         sc.render.resolution_percentage = orig_pct
@@ -1404,6 +1411,9 @@ def render_detail_shot(targets, out_path, view_dir=(0.62, -0.70, 0.36), margin=1
     sanitize_render_scene(sc, cam)
     orig_loc = cam.location.copy()
     orig_rot = cam.rotation_euler.copy()
+    orig_clip_s = float(getattr(cam.data, "clip_start", 0.1)) if cam.data is not None else 0.1
+    orig_clip_e = float(getattr(cam.data, "clip_end", 1000.0)) if cam.data is not None else 1000.0
+    orig_engine = sc.render.engine
     orig_rx, orig_ry, orig_pct = sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage
     try:
         b = compute_bounds(targets, include_hidden=False)
@@ -1435,6 +1445,10 @@ def render_detail_shot(targets, out_path, view_dir=(0.62, -0.70, 0.36), margin=1
     finally:
         cam.location = orig_loc
         cam.rotation_euler = orig_rot
+        if cam.data is not None:
+            cam.data.clip_start = orig_clip_s
+            cam.data.clip_end = orig_clip_e
+        sc.render.engine = orig_engine
         sc.render.resolution_x = orig_rx
         sc.render.resolution_y = orig_ry
         sc.render.resolution_percentage = orig_pct

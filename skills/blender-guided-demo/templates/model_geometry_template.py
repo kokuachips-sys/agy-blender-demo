@@ -1,5 +1,5 @@
 """
-Template builder geometri & material v0.30.0 (skala 1 unit = 1 meter, lantai z = 0.0).
+Template builder geometri & material v0.30.1 (skala 1 unit = 1 meter, lantai z = 0.0).
 Memakai blender_demo_core.py & blender_demo_materials.py.
 Jalankan headless untuk audit matematika + contact sheet 4 sudut (tanpa buka GUI!):
   blender --background --factory-startup --gpu-backend opengl --python model_geometry.py -- contact_sheet.png

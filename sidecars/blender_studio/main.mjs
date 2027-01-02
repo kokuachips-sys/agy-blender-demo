@@ -172,7 +172,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.30.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.30.1' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -701,7 +701,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.30.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.30.1');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -762,7 +762,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.30.0',
+      version: PLUGIN_META.version || '0.30.1',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1154,7 +1154,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.30.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.30.1').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1356,7 +1356,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.30.0'),
+      plugin_version: String(PLUGIN_META.version || '0.30.1'),
       updated_count: updated.length,
       updated_projects: updated,
       skipped_busy: skippedBusy,
@@ -1786,6 +1786,9 @@ async function handleRenderSheet(data) {
 function cleanupStaleProjectArtifacts(targetDir, slug, mode = 'all') {
   // Bersihkan artefak turunan model lama saat overwrite=true agar tidak bercampur dengan model baru
   const staleFiles = [
+    path.join(targetDir, 'contact_sheet.png'),
+    path.join(targetDir, 'contact_sheet_detail.png'),
+    path.join(targetDir, 'ui_calibration_preview.png'),
     path.join(targetDir, 'renders', 'hero_cycles_hq.png'),
     path.join(targetDir, 'renders', 'clay_sheet.png'),
     path.join(targetDir, 'renders', 'validation_report.json'),
@@ -1979,7 +1982,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.30.0'),
+        plugin_version: String(PLUGIN_META.version || '0.30.1'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -2612,7 +2615,7 @@ async function handleImportBlend(data) {
     const step2 = await new Promise((resolve) => {
       execFile(
         blender.exe,
-        [...baseFlags, '--python', checkScript, '--', targetDir, '--export-srt', '--save-blend'],
+        [...baseFlags, '--python', checkScript, '--', targetDir, '--export-srt', '--save-blend', `--lang=${settings.language || 'id'}`],
         { cwd: targetDir, timeout: 180000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
         (error, stdout, stderr) => {
           resolve({
@@ -2881,7 +2884,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.30.0',
+            version: PLUGIN_META.version || '0.30.1',
             port,
           },
         });
@@ -3113,7 +3116,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.30.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.30.1'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

@@ -8,6 +8,7 @@ siap pakai untuk Three.js, Bevy/Rust, Unity, atau Godot.
 Pemakaian:
   blender --background --factory-startup --python export_glb.py -- <input.blend> <output.glb>
 """
+import json
 import os
 import sys
 
@@ -45,10 +46,21 @@ def main():
     model_col = bpy.data.collections.get("Model_Utama")
     pool = list(model_col.all_objects) if model_col is not None else list(bpy.context.scene.objects)
 
+    # Baca cutaway_objects dari import_plan.json (bila ada) agar plafon/atap tetap utuh meski mengekspor source_model.blend
+    plan_cutaway_names = set()
+    plan_path = os.path.join(os.path.dirname(blend_path), "import_plan.json")
+    if os.path.isfile(plan_path):
+        try:
+            with open(plan_path, "r", encoding="utf-8-sig") as fh:
+                plan_data = json.load(fh)
+            plan_cutaway_names = {str(n) for n in (plan_data.get("cutaway_objects") or []) if isinstance(n, str)}
+        except Exception:
+            pass
+
     # Pulihkan sementara objek plafon/atap Interior Cutaway agar file .glb lengkap 100%
     restored_cutaway = 0
     for obj in pool:
-        if bool(obj.get("_demo_cutaway")) and (obj.hide_viewport or obj.hide_render):
+        if (bool(obj.get("_demo_cutaway")) or obj.name in plan_cutaway_names) and (obj.hide_viewport or obj.hide_render):
             obj.hide_viewport = False
             obj.hide_render = False
             restored_cutaway += 1
@@ -56,7 +68,7 @@ def main():
     # Kumpulkan Armature yang dirujuk oleh modifier/parent mesh tampak agar skinning & pose tetap utuh
     referenced_armatures = set()
     for obj in pool:
-        if obj.name in studio_names or obj.name.startswith("Cutter_") or obj.hide_viewport or obj.hide_render:
+        if obj.name in studio_names or obj.name.startswith("Lantai_Studio") or obj.name.startswith("Cutter_") or obj.hide_viewport or obj.hide_render:
             continue
         if obj.parent is not None and obj.parent.type == "ARMATURE":
             referenced_armatures.add(obj.parent.name)
@@ -71,7 +83,7 @@ def main():
     meta_objs = []
     has_armature = False
     for obj in pool:
-        if obj.name in studio_names:
+        if obj.name in studio_names or obj.name.startswith("Lantai_Studio"):
             continue
         if obj.name.startswith("Cutter_") or bool(obj.get("_demo_mod_support")):
             continue
