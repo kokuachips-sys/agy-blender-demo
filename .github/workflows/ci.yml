@@ -290,7 +290,7 @@ jobs:
                     assert.ok(mainSrc21.includes('normalize(\x27NFKD\x27)'), 'main.mjs sanitizeSlug must fold NFKD diacritics');
                     assert.ok(uiSrc22.includes('pluginVersionCoreDesc') && !uiSrc22.includes('blender_demo_core.py</code> v0.22.0'), 'ui.html must bind dynamic #pluginVersionCoreDesc without stale v0.22.0');
                     assert.ok(coreSrc24.includes('is_pitch_black'), 'blender_demo_core.py must recover pitch-black Strength=0/Color=0 world');
-                    assert.ok(instPs1.includes('if ($startupDir)'), 'install.ps1 must guard empty Startup folder path');
+                    assert.ok(instPs1.includes('if (\x24startupDir)'), 'install.ps1 must guard empty Startup folder path');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }
