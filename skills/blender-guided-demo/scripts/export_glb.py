@@ -147,6 +147,61 @@ def main():
         and len(o.data.shape_keys.key_blocks) > 1
         for o in selected_objs
     )
+    will_export_apply = (not has_armature and not has_shape_keys)
+
+    # Jika export_apply=False (scene campuran rig/shape-key + objek rigid) atau ada Geometry Nodes (NODES),
+    # bake modifier in-memory khusus untuk MESH rigid tanpa shape-key agar Mirror/Array/Bevel/Boolean/GN tidak hilang!
+    baked_rigid_count = 0
+    to_bake = []
+    for o in selected_objs:
+        if o.type != "MESH" or o.data is None:
+            continue
+        is_o_rigged = (o.parent is not None and o.parent.type == "ARMATURE") or any(
+            m.type == "ARMATURE" for m in getattr(o, "modifiers", [])
+        )
+        has_o_sk = (
+            getattr(o.data, "shape_keys", None) is not None
+            and len(o.data.shape_keys.key_blocks) > 1
+        )
+        if is_o_rigged or has_o_sk:
+            continue
+        active_mods = [
+            m for m in getattr(o, "modifiers", [])
+            if getattr(m, "show_viewport", True) or getattr(m, "show_render", True)
+        ]
+        if not active_mods:
+            continue
+        has_gn = any(m.type == "NODES" for m in active_mods)
+        if (not will_export_apply) or has_gn:
+            to_bake.append(o)
+
+    if to_bake:
+        bpy.context.view_layer.update()
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        baked_snapshots = []
+        for o in to_bake:
+            try:
+                obj_slot_links = [(i, s.material) for i, s in enumerate(o.material_slots) if s.link == "OBJECT"]
+                ev = o.evaluated_get(depsgraph)
+                me = bpy.data.meshes.new_from_object(ev, preserve_all_data_layers=True, depsgraph=depsgraph)
+                if me is not None and len(me.polygons) > 0:
+                    baked_snapshots.append((o, me, obj_slot_links))
+                elif me is not None:
+                    bpy.data.meshes.remove(me, do_unlink=True)
+            except Exception:
+                pass
+        for o, me, obj_slot_links in baked_snapshots:
+            try:
+                o.modifiers.clear()
+                o.data = me
+                for idx_s, mat in obj_slot_links:
+                    if idx_s < len(o.material_slots):
+                        o.material_slots[idx_s].link = "OBJECT"
+                        o.material_slots[idx_s].material = mat
+                baked_rigid_count += 1
+            except Exception:
+                pass
+        bpy.context.view_layer.update()
 
     # Gunakan parameter aman lintas Blender 4.x / 5.x (jangan apply modifier bila rig atau Shape Keys aktif agar morph/skin utuh!)
     op_props = set(bpy.ops.export_scene.gltf.get_rna_type().properties.keys())
@@ -155,7 +210,7 @@ def main():
         "export_format": "GLB",
         "use_selection": True,
         "export_yup": True,
-        "export_apply": (not has_armature and not has_shape_keys),
+        "export_apply": will_export_apply,
         "export_skins": has_armature,
         "export_morph": True,
         "export_materials": "EXPORT",
@@ -171,7 +226,7 @@ def main():
     size_bytes = os.path.getsize(out_glb)
     print(
         f"[GLB_EXPORT] OK | path={out_glb} | bytes={size_bytes} | objs={selected_count} | "
-        f"cutaway_restored={restored_cutaway} | rigged={has_armature} | morphs={has_shape_keys}",
+        f"cutaway_restored={restored_cutaway} | rigged={has_armature} | morphs={has_shape_keys} | baked_mods={baked_rigid_count}",
         flush=True,
     )
 

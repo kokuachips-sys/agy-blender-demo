@@ -172,7 +172,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.26.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.27.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -701,7 +701,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.26.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.27.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -762,7 +762,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.26.0',
+      version: PLUGIN_META.version || '0.27.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1154,7 +1154,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.26.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.27.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1356,7 +1356,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.26.0'),
+      plugin_version: String(PLUGIN_META.version || '0.27.0'),
       updated_count: updated.length,
       updated_projects: updated,
       skipped_busy: skippedBusy,
@@ -1783,7 +1783,7 @@ async function handleRenderSheet(data) {
   }
 }
 
-function cleanupStaleProjectArtifacts(targetDir, slug) {
+function cleanupStaleProjectArtifacts(targetDir, slug, mode = 'all') {
   // Bersihkan artefak turunan model lama saat overwrite=true agar tidak bercampur dengan model baru
   const staleFiles = [
     path.join(targetDir, 'renders', 'hero_cycles_hq.png'),
@@ -1795,6 +1795,14 @@ function cleanupStaleProjectArtifacts(targetDir, slug) {
     path.join(targetDir, 'exports', `${slug}_subtitles.srt`),
     path.join(targetDir, 'exports', `${slug}_chapters.txt`),
   ];
+  if (mode === 'sample') {
+    // Jika menimpa bekas proyek Import dengan Demo Contoh, hapus sisa metadata & sumber import agar Galeri/QA tidak salah klasifikasi
+    staleFiles.push(path.join(targetDir, 'import_plan.json'));
+    staleFiles.push(path.join(targetDir, 'source_model.blend'));
+  } else if (mode === 'import') {
+    // Jika menimpa bekas proyek manual dengan hasil Import, bersihkan model_geometry.py usang
+    staleFiles.push(path.join(targetDir, 'model_geometry.py'));
+  }
   for (const fp of staleFiles) {
     try { if (existsSync(fp)) unlinkSync(fp); } catch {}
   }
@@ -1829,8 +1837,8 @@ async function handleCreateSampleDemo(data) {
   if (rawSlug === '.' || rawSlug === '..' || /[\\/:*?"<>|]/.test(rawSlug)) {
     return { status: 400, body: { ok: false, error: 'Nama folder contoh (slug) tidak valid.' } };
   }
-  const slug = rawSlug.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
-  if (!slug || slug === '.' || slug === '..' || isReservedWindowsSlug(slug)) {
+  const slug = sanitizeSlug(rawSlug, false);
+  if (!slug) {
     return { status: 400, body: { ok: false, error: 'Nama folder contoh (slug) tidak valid atau memakai nama khusus Windows.' } };
   }
 
@@ -1878,7 +1886,7 @@ async function handleCreateSampleDemo(data) {
   activeGpuRenderJob = { kind: 'Demo Contoh', slug, startedAt: Date.now() };
   const startedAt = Date.now();
   try {
-    if (existedBefore) cleanupStaleProjectArtifacts(targetDir, slug);
+    if (existedBefore) cleanupStaleProjectArtifacts(targetDir, slug, 'sample');
     mkdirSync(path.join(targetDir, 'renders'), { recursive: true });
     for (const rf of ['blender_demo_core.py', 'blender_demo_materials.py', 'Jalankan Demo.bat']) {
       copyFileSync(path.join(scriptsDir, rf), path.join(targetDir, rf));
@@ -1971,7 +1979,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.26.0'),
+        plugin_version: String(PLUGIN_META.version || '0.27.0'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -2204,7 +2212,10 @@ async function handleExportZip(data) {
   try {
     mkdirSync(path.dirname(outZip), { recursive: true });
     copyDirClean(pDir, stageDir, zipName);
-    const psCmd = `Compress-Archive -LiteralPath '${stageDir.replace(/'/g, "''")}' -DestinationPath '${outZip.replace(/'/g, "''")}' -CompressionLevel Optimal -Force`;
+    // Gunakan .NET ZipFile langsung (100% aman untuk folder mengandung kurung siku '[...]', '&', spasi, & Unicode di PowerShell 5.1!)
+    const srcEsc = tmpRoot.replace(/'/g, "''");
+    const dstEsc = outZip.replace(/'/g, "''");
+    const psCmd = `Add-Type -AssemblyName System.IO.Compression.FileSystem; if (Test-Path -LiteralPath '${dstEsc}') { Remove-Item -LiteralPath '${dstEsc}' -Force }; [System.IO.Compression.ZipFile]::CreateFromDirectory('${srcEsc}', '${dstEsc}', [System.IO.Compression.CompressionLevel]::Optimal, $false)`;
     await new Promise((resolve, reject) => {
       execFile(
         'powershell.exe',
@@ -2364,11 +2375,13 @@ async function handleUpdateApply(data) {
     const ab = await res.arrayBuffer();
     writeFileSync(zipPath, Buffer.from(ab));
 
-    // Ekstrak & verifikasi plugin.json resmi sebelum menjalankan install.ps1
+    // Ekstrak via .NET ZipFile (aman untuk path %TEMP% bertanda kurung siku '[...]') & verifikasi plugin.json resmi
+    const zipEsc = zipPath.replace(/'/g, "''");
+    const extEsc = extractDir.replace(/'/g, "''");
     await new Promise((resolve, reject) => {
       execFile(
         'powershell.exe',
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`],
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${zipEsc}', '${extEsc}')`],
         { timeout: 60000, windowsHide: true },
         (err) => (err ? reject(err) : resolve()),
       );
@@ -2587,7 +2600,7 @@ async function handleImportBlend(data) {
       return { status: 500, body: { ok: false, error: failLine.trim() } };
     }
     if (existedBefore) {
-      cleanupStaleProjectArtifacts(targetDir, slug);
+      cleanupStaleProjectArtifacts(targetDir, slug, 'import');
     }
 
     // Verifikasi otomatis headless + buat <slug>_hasil.blend + subtitle SRT & YouTube Chapters!
@@ -2863,7 +2876,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.26.0',
+            version: PLUGIN_META.version || '0.27.0',
             port,
           },
         });
@@ -3095,7 +3108,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.26.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.27.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

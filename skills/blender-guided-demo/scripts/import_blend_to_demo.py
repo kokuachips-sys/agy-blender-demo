@@ -453,35 +453,73 @@ def _realize_collection_instances(excluded_col_objs):
 def _bake_residual_shear(obj, target_world_mat, is_rigged=False):
     """Pertahankan komponen matrix shear saat melepas parent berskala non-seragam atau delta transform.
 
-    Mendukung MESH (termasuk shape keys) maupun CURVE 3D (dan CURVE 2D dengan shear planar XY).
-    Residual 3x3 `T3^-1 @ M3` di-bake ke geometri lokal (dengan copy datablock bila multi-user
-    agar instance saudara tidak ikut terdeformasi, sambil menjaga slot material OBJECT).
+    Mendukung MESH (termasuk shape keys), CURVE 3D (dan CURVE 2D shear planar XY), SURFACE (NURBS),
+    serta FONT (dikonversi aman menjadi MESH ter-bake hanya bila benar-benar ter-shear).
+    Mengembalikan tuple `(did_bake, final_obj)` — `final_obj` adalah objek hasil bila FONT dikonversi ke MESH.
     """
     if obj.parent is not None or obj.data is None or is_rigged:
-        return False
-    if obj.type not in ("MESH", "CURVE") or not hasattr(obj.data, "transform"):
-        return False
+        return False, obj
+    if obj.type not in ("MESH", "CURVE", "SURFACE", "FONT"):
+        return False, obj
     if any(m.type == "ARMATURE" for m in getattr(obj, "modifiers", [])):
-        return False
+        return False, obj
     trs_3 = obj.matrix_basis.to_3x3()
     tgt_3 = target_world_mat.to_3x3()
     if abs(trs_3.determinant()) < 1e-18:
-        return False
+        return False, obj
     try:
         res_3 = trs_3.inverted() @ tgt_3
     except ValueError:
-        return False
+        return False, obj
     err = max(
         abs(res_3[r][c] - (1.0 if r == c else 0.0))
         for r in range(3)
         for c in range(3)
     )
     if err <= 1e-4:
-        return False
+        return False, obj
     if obj.type == "CURVE" and getattr(obj.data, "dimensions", "3D") != "3D":
         # Hindari merusak kurva 2D bila shear melibatkan sumbu Z
         if max(abs(res_3[2][0]), abs(res_3[2][1]), abs(res_3[0][2]), abs(res_3[1][2])) > 1e-3:
-            return False
+            return False, obj
+
+    res_4 = res_3.to_4x4()
+    if obj.type == "FONT":
+        # TextCurve.transform() di Blender mengabaikan kontur glyph — bake ke MESH presisi khusus saat ter-shear!
+        try:
+            bpy.context.view_layer.update()
+            dg = bpy.context.evaluated_depsgraph_get()
+            ev = obj.evaluated_get(dg)
+            me = bpy.data.meshes.new_from_object(ev, preserve_all_data_layers=True, depsgraph=dg)
+            if me is None or len(me.polygons) == 0:
+                if me is not None:
+                    bpy.data.meshes.remove(me, do_unlink=True)
+                return False, obj
+            me.transform(res_4)
+            me.update()
+            orig_name = obj.name
+            orig_cols = list(obj.users_collection) or [bpy.context.scene.collection]
+            obj_slot_links = [(i, s.material) for i, s in enumerate(obj.material_slots) if s.link == "OBJECT"]
+            baked = bpy.data.objects.new(orig_name + "__FontShearBaked__", me)
+            baked.matrix_world = obj.matrix_world.copy()
+            baked["_demo_baked_font"] = True
+            for c in orig_cols:
+                if baked.name not in c.objects:
+                    c.objects.link(baked)
+            for idx_s, mat in obj_slot_links:
+                if idx_s < len(baked.material_slots):
+                    baked.material_slots[idx_s].link = "OBJECT"
+                    baked.material_slots[idx_s].material = mat
+            bpy.data.objects.remove(obj, do_unlink=True)
+            baked.name = orig_name
+            bpy.context.view_layer.update()
+            return True, baked
+        except Exception as exc:
+            print(f"[IMPORT_BLEND] Note shear bake FONT ({obj.name}): {exc}", flush=True)
+            return False, obj
+
+    if not hasattr(obj.data, "transform"):
+        return False, obj
     if obj.data.users > 1:
         obj_slot_links = [(i, s.material) for i, s in enumerate(obj.material_slots) if s.link == "OBJECT"]
         obj.data = obj.data.copy()
@@ -489,7 +527,6 @@ def _bake_residual_shear(obj, target_world_mat, is_rigged=False):
             if idx < len(obj.material_slots):
                 obj.material_slots[idx].link = "OBJECT"
                 obj.material_slots[idx].material = mat
-    res_4 = res_3.to_4x4()
     saved_curve_radii = None
     if obj.type == "CURVE" and hasattr(obj.data, "splines"):
         # Curve.transform() ikut menskalakan radius titik spline sehingga bevel_depth/ketebalan pipa ikut menyusut;
@@ -510,7 +547,7 @@ def _bake_residual_shear(obj, target_world_mat, is_rigged=False):
                 pt.radius = rv
     if hasattr(obj.data, "update"):
         obj.data.update()
-    return True
+    return True, obj
 
 
 def _preserve_armatures_and_bake_parents(kept_objs):
@@ -552,8 +589,11 @@ def _preserve_armatures_and_bake_parents(kept_objs):
     cleared_constraints = 0
     sorted_objs = sorted(kept_objs, key=_ancestor_depth)
     world_mats = {o.name: o.matrix_world.copy() for o in sorted_objs}
+    kept_idx_by_id = {id(o): idx for idx, o in enumerate(kept_objs)}
 
     for o in sorted_objs:
+        o_id = id(o)
+        o_name = o.name
         o.lock_location = (False, False, False)
         o.lock_rotation = (False, False, False)
         o.lock_scale = (False, False, False)
@@ -574,7 +614,7 @@ def _preserve_armatures_and_bake_parents(kept_objs):
             Vector(o.delta_location).length > 1e-6
             or (Vector(o.delta_scale) - Vector((1.0, 1.0, 1.0))).length > 1e-6
             or Vector(o.delta_rotation_euler).length > 1e-6
-            or abs(o.delta_rotation_quaternion.w - 1.0) > 1e-6
+            or abs(abs(o.delta_rotation_quaternion.w) - 1.0) > 1e-6
         )
         if has_delta and not is_arm_child:
             o.delta_location = (0.0, 0.0, 0.0)
@@ -587,17 +627,23 @@ def _preserve_armatures_and_bake_parents(kept_objs):
             # agar child tidak ikut menyusut/terbang saat induk muncul di bab terpisah atau urutan diubah via Edit Bab!
             was_model_parent = (o.parent.name in kept_names)
             o.parent = None
-            o.matrix_world = world_mats[o.name]
-            if _bake_residual_shear(o, world_mats[o.name], is_rigged=False):
+            o.matrix_world = world_mats[o_name]
+            did_shear, new_o = _bake_residual_shear(o, world_mats[o_name], is_rigged=False)
+            if did_shear:
                 baked_shears += 1
+            if id(new_o) != o_id and o_id in kept_idx_by_id:
+                kept_objs[kept_idx_by_id[o_id]] = new_o
             if was_model_parent:
                 baked_mesh_parents += 1
             else:
                 baked_empty_parents += 1
         elif not is_arm_child and (has_delta or cleared_actions > 0 or cleared_constraints > 0):
-            o.matrix_world = world_mats[o.name]
-            if _bake_residual_shear(o, world_mats[o.name], is_rigged=False):
+            o.matrix_world = world_mats[o_name]
+            did_shear, new_o = _bake_residual_shear(o, world_mats[o_name], is_rigged=False)
+            if did_shear:
                 baked_shears += 1
+            if id(new_o) != o_id and o_id in kept_idx_by_id:
+                kept_objs[kept_idx_by_id[o_id]] = new_o
 
     bpy.context.view_layer.update()
     return list(armature_objs.values()), {
@@ -737,7 +783,7 @@ def _try_auto_split_single_meshes(kept_objs, armature_names):
             continue
         has_gn = any(m.type == "NODES" for m in o.modifiers)
         is_rigged = (o.parent is not None and o.parent.name in armature_names) or any(m.type == "ARMATURE" for m in o.modifiers)
-        if has_gn or is_rigged or len(o.data.polygons) > 150000:
+        if has_gn or is_rigged or bool(o.get("_demo_baked_font")) or len(o.data.polygons) > 150000:
             updated.append(o)
             continue
 
@@ -1098,6 +1144,7 @@ def _inspect_and_prepare_source_blend(cfg):
             Vector(sup.delta_location).length > 1e-6
             or (Vector(sup.delta_scale) - Vector((1.0, 1.0, 1.0))).length > 1e-6
             or Vector(sup.delta_rotation_euler).length > 1e-6
+            or abs(abs(sup.delta_rotation_quaternion.w) - 1.0) > 1e-6
         )
         if sup_has_delta:
             sup.delta_location = (0.0, 0.0, 0.0)
@@ -1107,10 +1154,10 @@ def _inspect_and_prepare_source_blend(cfg):
         if sup.parent is not None and sup.parent.name not in keep_all_names:
             sup.parent = None
             sup.matrix_world = mw_s
-            _bake_residual_shear(sup, mw_s, is_rigged=False)
+            _, sup = _bake_residual_shear(sup, mw_s, is_rigged=False)
         elif sup_has_delta and sup.parent is None:
             sup.matrix_world = mw_s
-            _bake_residual_shear(sup, mw_s, is_rigged=False)
+            _, sup = _bake_residual_shear(sup, mw_s, is_rigged=False)
         sup["_demo_mod_support"] = True
         sup.hide_viewport = True
         sup.hide_render = True
@@ -1130,6 +1177,7 @@ def _inspect_and_prepare_source_blend(cfg):
             Vector(lt.delta_location).length > 1e-6
             or (Vector(lt.delta_scale) - Vector((1.0, 1.0, 1.0))).length > 1e-6
             or Vector(lt.delta_rotation_euler).length > 1e-6
+            or abs(abs(lt.delta_rotation_quaternion.w) - 1.0) > 1e-6
         )
         if lt_has_delta:
             lt.delta_location = (0.0, 0.0, 0.0)

@@ -302,13 +302,23 @@ jobs:
                     // Regression tests (v0.25.2): matrix shear baking on non-uniform parent unparenting
                     assert.ok(impSrc23.includes('_bake_residual_shear') && impSrc23.includes('baked_shears') && impSrc23.includes('obj.data.transform('), 'import_blend_to_demo.py must preserve matrix shear via _bake_residual_shear');
                     // Regression tests (v0.26.0): sheared collection instances, OBJECT-mat auto-split, subsurf material-split guard, 3D curve shear, unified multi-scene & root-drive prefix guard
-                    assert.ok(impSrc23.includes('use_base_parent=True') && impSrc23.includes('orig_obj_slots') && impSrc23.includes('seam_sensitive_mods') && impSrc23.includes('(\x22MESH\x22, \x22CURVE\x22)'), 'import_blend_to_demo.py missing v0.26.0 fixes');
+                    assert.ok(impSrc23.includes('use_base_parent=True') && impSrc23.includes('orig_obj_slots') && impSrc23.includes('seam_sensitive_mods') && impSrc23.includes('(\x22MESH\x22, \x22CURVE\x22, \x22SURFACE\x22, \x22FONT\x22)'), 'import_blend_to_demo.py missing v0.26.0/v0.27.0 fixes');
                     assert.ok(coreSrc24.includes('def ensure_populated_scene'), 'blender_demo_core.py must define ensure_populated_scene()');
                     for (const scFile of ['export_glb.py', 'render_hq.py', 'render_sheet.py', 'render_turntable.py']) {
                       const scTxt = fs.readFileSync('skills/blender-guided-demo/scripts/' + scFile, 'utf8');
                       assert.ok(scTxt.includes('ensure_populated_scene'), scFile + ' must call core.ensure_populated_scene()');
                     }
                     assert.ok(mainSrc21.includes('function isPathInsidePrefix(') && !mainSrc21.includes('startsWith((base + path.sep)') && !mainSrc21.includes('startsWith((path.resolve(outDir) + path.sep)'), 'main.mjs must use root-drive safe isPathInsidePrefix()');
+                    // Regression tests (v0.27.0): mixed-rig/GN GLB bake, quaternion camera normalization, partial/shared curve preservation, turntable ShapeKey freeze, SURFACE/FONT shear, .NET ZipFile & cross-mode overwrite cleanup
+                    const glbSrc27 = fs.readFileSync('skills/blender-guided-demo/scripts/export_glb.py', 'utf8');
+                    const ttSrc27 = fs.readFileSync('skills/blender-guided-demo/scripts/render_turntable.py', 'utf8');
+                    const chkSrc27 = fs.readFileSync('skills/blender-guided-demo/scripts/run_headless_check.py', 'utf8');
+                    assert.ok(glbSrc27.includes('baked_rigid_count') && glbSrc27.includes('will_export_apply'), 'export_glb.py must bake rigid/GN modifiers when export_apply is false');
+                    assert.ok(coreSrc24.includes('c.rotation_mode = \x22XYZ\x22') && coreSrc24.includes('delta_rotation_quaternion') && coreSrc24.includes('_demo_curve_target_end') && coreSrc24.includes('seen_curve_ptrs'), 'blender_demo_core.py missing v0.27.0 quaternion camera or partial/shared curve guards');
+                    assert.ok(chkSrc27.includes('_demo_curve_target_end'), 'run_headless_check.py must honor _demo_curve_target_end for partial curves');
+                    assert.ok(ttSrc27.includes('bpy.data.shape_keys'), 'render_turntable.py must freeze animated Shape Keys');
+                    assert.ok(impSrc23.includes('_demo_baked_font') && impSrc23.includes('__FontShearBaked__'), 'import_blend_to_demo.py must preserve sheared SURFACE/FONT');
+                    assert.ok(mainSrc21.includes('System.IO.Compression.ZipFile') && !mainSrc21.includes('Compress-Archive') && mainSrc21.includes('cleanupStaleProjectArtifacts(targetDir, slug, \x27sample\x27)'), 'main.mjs must use .NET ZipFile and cross-mode cleanupStaleProjectArtifacts');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

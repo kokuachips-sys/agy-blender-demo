@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.26.0 — Hardening v14: Sheared Instances/Curves, Auto-Split Safety, Multi-Scene Direct Tools & Root-Drive Path Guard:
+Versi: 0.27.0 — Hardening v15: Mixed-Rig/GN GLB Export, Quaternion Camera Normalization, Partial/Shared Curves, Turntable Freeze, SURFACE/FONT Shear & Bracket-Safe .NET ZIP:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.26.0"
+CORE_VERSION = "0.27.0"
 
 _I18N = {
     "id": {
@@ -1123,6 +1123,7 @@ def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
                 Vector(c.delta_location).length > 1e-6
                 or (Vector(c.delta_scale) - Vector((1.0, 1.0, 1.0))).length > 1e-6
                 or Vector(c.delta_rotation_euler).length > 1e-6
+                or abs(abs(c.delta_rotation_quaternion.w) - 1.0) > 1e-6
             )
             if has_delta:
                 mw = c.matrix_world.copy()
@@ -1131,6 +1132,10 @@ def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
                 c.delta_rotation_euler = (0.0, 0.0, 0.0)
                 c.delta_rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
                 c.matrix_world = mw
+            if c.rotation_mode != "XYZ":
+                mw_rot = c.matrix_world.copy()
+                c.rotation_mode = "XYZ"
+                c.matrix_world = mw_rot
             c.scale = (1.0, 1.0, 1.0)
         except Exception:
             pass
@@ -1153,10 +1158,10 @@ def render_4angle_contact_sheet(targets, out_path, tile_size=(640, 480), engine=
     if cam is None:
         raise RuntimeError("Tidak ada scene.camera — panggil setup_auto_studio() terlebih dahulu.")
 
+    sanitize_render_scene(sc, cam)
     orig_loc = cam.location.copy()
     orig_rot = cam.rotation_euler.copy()
     orig_rx, orig_ry, orig_pct = sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage
-    sanitize_render_scene(sc, cam)
 
     b = compute_bounds(targets, include_hidden=False)
     if b["size"].length < 1e-6:
@@ -1250,10 +1255,10 @@ def render_detail_shot(targets, out_path, view_dir=(0.62, -0.70, 0.36), margin=1
     cam = sc.camera
     if cam is None:
         raise RuntimeError("Tidak ada scene.camera — panggil setup_auto_studio() terlebih dahulu.")
+    sanitize_render_scene(sc, cam)
     orig_loc = cam.location.copy()
     orig_rot = cam.rotation_euler.copy()
     orig_rx, orig_ry, orig_pct = sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage
-    sanitize_render_scene(sc, cam)
     try:
         b = compute_bounds(targets, include_hidden=False)
         if b["size"].length < 1e-6:
@@ -2535,7 +2540,7 @@ class DemoDirector:
 
     def add_mesh_build_phase(self, objs_fn, idx, desc, shortcut="Mesh Build", dur=2.0, keys=("Shift", "A", "E"), mouse_btn="LMB"):
         """Bangun poligon mesh secara bertahap (face-by-face via modifier DemoBuild, bersih otomatis & aman untuk non-MESH!)."""
-        state = {"objs": [], "other_objs": [], "other_scales": [], "p0": Vector((0, 0, 0)), "p1": Vector((0, 0, 0))}
+        state = {"objs": [], "other_objs": [], "other_scales": [], "curve_ranges": {}, "p0": Vector((0, 0, 0)), "p1": Vector((0, 0, 0))}
 
         def _start():
             exit_edit_mode()
@@ -2546,6 +2551,7 @@ class DemoDirector:
             state["objs"] = mesh_objs
             state["other_objs"] = other_objs
             state["other_scales"] = [o.scale.copy() for o in other_objs]
+            state["curve_ranges"] = {}
             if not all_objs:
                 return
             for o in mesh_objs:
@@ -2554,12 +2560,24 @@ class DemoDirector:
                 mod = o.modifiers.get("DemoBuild") or o.modifiers.new("DemoBuild", "BUILD")
                 mod.frame_start = 1.0
                 mod.frame_duration = 100.0
+            # Snapshot rentang bevel_factor asli semua CURVE terlebih dahulu sebelum menciutkan (aman untuk datablock bersama!)
+            orig_curve_ranges = {}
+            for o in other_objs:
+                if o.type == "CURVE" and o.data is not None:
+                    c_start = float(getattr(o.data, "bevel_factor_start", 0.0))
+                    c_end = float(getattr(o.data, "bevel_factor_end", 1.0))
+                    if c_end <= c_start + 1e-4:
+                        c_start, c_end = 0.0, 1.0
+                    orig_curve_ranges[o.name] = (c_start, c_end)
             for o, sc0 in zip(other_objs, state["other_scales"]):
                 o.hide_viewport = False
                 o.hide_render = False
                 if o.type == "CURVE":
-                    o.data.bevel_factor_start = 0.0
-                    o.data.bevel_factor_end = 0.01
+                    c_start, c_end = orig_curve_ranges.get(o.name, (0.0, 1.0))
+                    state["curve_ranges"][o.name] = (c_start, c_end)
+                    o["_demo_curve_target_end"] = c_end
+                    o.data.bevel_factor_start = c_start
+                    o.data.bevel_factor_end = c_start + max(0.01 * (c_end - c_start), 0.005)
                 else:
                     o.scale = sc0 * 0.05
             if mesh_objs:
@@ -2580,7 +2598,9 @@ class DemoDirector:
                 bpy.context.scene.frame_set(int(max(1, min(101, 1 + e * 100))))
             for o, sc0 in zip(other_objs, state["other_scales"]):
                 if o.type == "CURVE":
-                    o.data.bevel_factor_end = max(0.01, e)
+                    c_start, c_end = state["curve_ranges"].get(o.name, (0.0, 1.0))
+                    span_c = c_end - c_start
+                    o.data.bevel_factor_end = c_start + max(0.01 * span_c, span_c * e)
                 else:
                     o.scale = sc0 * max(0.05, ease_out_back(t))
             p3 = state["p0"].lerp(state["p1"], e)
@@ -2600,7 +2620,9 @@ class DemoDirector:
                     o.hide_viewport = False
                     o.hide_render = False
                     if o.type == "CURVE":
-                        o.data.bevel_factor_end = 1.0
+                        c_start, c_end = state["curve_ranges"].get(o.name, (0.0, 1.0))
+                        o.data.bevel_factor_start = c_start
+                        o.data.bevel_factor_end = c_end
                     else:
                         o.scale = sc0
                 if mesh_objs:
@@ -2829,7 +2851,7 @@ class DemoDirector:
         self.add_phase(dur, _start, _tick)
 
     def add_tube_phase(self, obj_fn, idx, desc, shortcut, pt_start, pt_end, dur=2.0, keys=(), mouse_btn="LMB"):
-        """Animasi tumbuh mulus untuk pipa/kabel: mendukung lambda/obj, CURVE (bevel_factor_end) & MESH (BUILD)."""
+        """Animasi tumbuh mulus untuk pipa/kabel: mendukung lambda/obj, CURVE parsial/penuh (bevel_factor_end) & MESH (BUILD)."""
         state = {}
 
         def _start():
@@ -2844,8 +2866,15 @@ class DemoDirector:
             select_only([obj])
             if obj.type == "CURVE":
                 state["mode"] = "CURVE"
-                obj.data.bevel_factor_start = 0.0
-                obj.data.bevel_factor_end = 0.01
+                c_start = float(getattr(obj.data, "bevel_factor_start", 0.0))
+                c_end = float(getattr(obj.data, "bevel_factor_end", 1.0))
+                if c_end <= c_start + 1e-4:
+                    c_start, c_end = 0.0, 1.0
+                state["c_start"] = c_start
+                state["c_end"] = c_end
+                obj["_demo_curve_target_end"] = c_end
+                obj.data.bevel_factor_start = c_start
+                obj.data.bevel_factor_end = c_start + max(0.01 * (c_end - c_start), 0.005)
             else:
                 state["mode"] = "BUILD"
                 mod = obj.modifiers.get("DemoBuild") or obj.modifiers.new("DemoBuild", "BUILD")
@@ -2860,7 +2889,10 @@ class DemoDirector:
                 return
             e = ease_in_out(t)
             if state["mode"] == "CURVE":
-                obj.data.bevel_factor_end = max(0.01, e)
+                c_start = state.get("c_start", 0.0)
+                c_end = state.get("c_end", 1.0)
+                span_c = c_end - c_start
+                obj.data.bevel_factor_end = c_start + max(0.01 * span_c, span_c * e)
             else:
                 bpy.context.scene.frame_set(int(max(1, min(101, 1 + e * 100))))
             p3 = Vector(pt_start).lerp(Vector(pt_end), e)
@@ -2873,7 +2905,8 @@ class DemoDirector:
             self.hud.set_ring_3d(p3, alpha=0.85 * (1.0 - 0.5 * t))
             if t >= 1.0:
                 if state["mode"] == "CURVE":
-                    obj.data.bevel_factor_end = 1.0
+                    obj.data.bevel_factor_start = state.get("c_start", 0.0)
+                    obj.data.bevel_factor_end = state.get("c_end", 1.0)
                 else:
                     mod = obj.modifiers.get("DemoBuild")
                     if mod:
@@ -2884,7 +2917,7 @@ class DemoDirector:
         self.add_phase(dur, _start, _tick)
 
     def add_tubes_phase(self, specs_fn, idx, desc, shortcut="Curve → Bevel", dur=2.6, keys=("Shift", "A"), mouse_btn="LMB", stagger=0.35):
-        """Animasikan banyak pipa/kurva (CURVE & MESH) tumbuh mulus berurutan tanpa tabrakan frame!
+        """Animasikan banyak pipa/kurva (CURVE parsial/instanced & MESH) tumbuh mulus berurutan tanpa tabrakan datablock/frame!
         specs_fn: list/callable of (obj, pt_start, pt_end).
         """
         state = {"items": [], "has_mesh": False}
@@ -2899,13 +2932,37 @@ class DemoDirector:
             step = (1.0 - span) / max(1, n - 1) if (n > 1 and stagger > 0.0) else 0.0
             items = []
             has_mesh = False
+            # Snapshot nilai bevel_factor asli semua CURVE sebelum ada datablock bersama yang diciutkan!
+            orig_curve_ranges = {}
+            for obj, _, _ in valid_specs:
+                if obj.type == "CURVE" and obj.data is not None:
+                    cs = float(getattr(obj.data, "bevel_factor_start", 0.0))
+                    ce = float(getattr(obj.data, "bevel_factor_end", 1.0))
+                    if ce <= cs + 1e-4:
+                        cs, ce = 0.0, 1.0
+                    orig_curve_ranges[obj.name] = (cs, ce)
+            seen_curve_ptrs = set()
             for i, (obj, p0, p1) in enumerate(valid_specs):
                 hide_init = bool(stagger > 0.0 and n > 1 and i > 0)
                 obj.hide_viewport = hide_init
                 obj.hide_render = hide_init
+                c_start, c_end = 0.0, 1.0
                 if obj.type == "CURVE":
-                    obj.data.bevel_factor_start = 0.0
-                    obj.data.bevel_factor_end = 0.01
+                    # Pisahkan datablock bersama saat stagger aktif agar kurva kedua tidak menyusutkan kurva pertama!
+                    ptr = obj.data.as_pointer() if obj.data is not None else 0
+                    if stagger > 0.0 and n > 1 and ptr in seen_curve_ptrs and obj.data is not None:
+                        obj_slots = [(idx_s, s.material) for idx_s, s in enumerate(obj.material_slots) if s.link == "OBJECT"]
+                        obj.data = obj.data.copy()
+                        for idx_s, mat in obj_slots:
+                            if idx_s < len(obj.material_slots):
+                                obj.material_slots[idx_s].link = "OBJECT"
+                                obj.material_slots[idx_s].material = mat
+                        ptr = obj.data.as_pointer()
+                    seen_curve_ptrs.add(ptr)
+                    c_start, c_end = orig_curve_ranges.get(obj.name, (0.0, 1.0))
+                    obj["_demo_curve_target_end"] = c_end
+                    obj.data.bevel_factor_start = c_start
+                    obj.data.bevel_factor_end = c_start + max(0.01 * (c_end - c_start), 0.005)
                     mode = "CURVE"
                 else:
                     mod = obj.modifiers.get("DemoBuild") or obj.modifiers.new("DemoBuild", "BUILD")
@@ -2913,7 +2970,7 @@ class DemoDirector:
                     mod.frame_duration = max(1.0, span * 100.0)
                     mode = "BUILD"
                     has_mesh = True
-                items.append((obj, p0, p1, mode))
+                items.append((obj, p0, p1, mode, c_start, c_end))
             state["items"] = items
             state["has_mesh"] = has_mesh
             if has_mesh:
@@ -2930,7 +2987,7 @@ class DemoDirector:
             if state["has_mesh"]:
                 bpy.context.scene.frame_set(int(max(1, min(101, 1 + t * 100))))
             active_pt = None
-            for i, (obj, p0, p1, mode) in enumerate(items):
+            for i, (obj, p0, p1, mode, c_start, c_end) in enumerate(items):
                 lt = stagger_t(t, i, n, stagger)
                 if stagger > 0.0 and n > 1 and lt <= 0.0 and t < 1.0:
                     obj.hide_viewport = True
@@ -2940,7 +2997,8 @@ class DemoDirector:
                 obj.hide_render = False
                 e = ease_in_out(lt)
                 if mode == "CURVE":
-                    obj.data.bevel_factor_end = max(0.01, e)
+                    span_c = c_end - c_start
+                    obj.data.bevel_factor_end = c_start + max(0.01 * span_c, span_c * e)
                 if 0.0 < lt < 1.0 or (active_pt is None and lt > 0.0):
                     active_pt = p0.lerp(p1, e)
             if active_pt is not None:
@@ -2954,11 +3012,12 @@ class DemoDirector:
                         self.move_cursor(sp[0], sp[1])
                 self.hud.set_ring_3d(active_pt, alpha=0.85 * (1.0 - 0.4 * t))
             if t >= 1.0:
-                for obj, _, _, mode in items:
+                for obj, _, _, mode, c_start, c_end in items:
                     obj.hide_viewport = False
                     obj.hide_render = False
                     if mode == "CURVE":
-                        obj.data.bevel_factor_end = 1.0
+                        obj.data.bevel_factor_start = c_start
+                        obj.data.bevel_factor_end = c_end
                     else:
                         mod = obj.modifiers.get("DemoBuild")
                         if mod:

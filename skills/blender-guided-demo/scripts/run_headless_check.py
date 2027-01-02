@@ -140,14 +140,17 @@ def main():
         if hidden_real:
             print(f"[CHECK] FAILED — objek model masih tersembunyi di akhir demo: {hidden_real}", flush=True)
             sys.exit(1)
-        half_curves = [
-            o.name for o in col.all_objects
-            if o.type == "CURVE"
-            and not o.hide_viewport
-            and float(getattr(o.data, "bevel_factor_end", 1.0)) < 0.99
-        ]
+        half_curves = []
+        for o in col.all_objects:
+            if o.type == "CURVE" and not o.hide_viewport:
+                cur_end = float(getattr(o.data, "bevel_factor_end", 1.0))
+                if "_demo_curve_target_end" in o:
+                    if cur_end < float(o["_demo_curve_target_end"]) - 0.01:
+                        half_curves.append(o.name)
+                elif not is_imported and cur_end < 0.99:
+                    half_curves.append(o.name)
         if half_curves:
-            print(f"[CHECK] FAILED — kurva CURVE tertinggal setengah tumbuh (bevel_factor_end < 0.99): {half_curves}", flush=True)
+            print(f"[CHECK] FAILED — kurva CURVE tertinggal setengah tumbuh (bevel_factor_end < target): {half_curves}", flush=True)
             sys.exit(1)
 
     report = core.audit_scene_geometry(col)

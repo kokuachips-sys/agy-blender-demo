@@ -178,7 +178,11 @@ def _ensure_camera_clip_and_floor(cam, res_x, res_y, front_axis="-Y", interior_m
 
     # Pastikan kamera benar-benar menatap model & jaraknya ideal (cegah kamera nyasar / terlalu jauh / terpotong!)
     bpy.context.view_layer.update()
-    vec = cam.location - center
+    if cam.rotation_mode != "XYZ":
+        mw_cam = cam.matrix_world.copy()
+        cam.rotation_mode = "XYZ"
+        cam.matrix_world = mw_cam
+    vec = cam.matrix_world.translation - center
     cam_fwd = (cam.matrix_world.to_3x3() @ Vector((0.0, 0.0, -1.0))).normalized()
     to_center = (-vec).normalized() if vec.length > 1e-4 else Vector((0.0, 1.0, 0.0))
     aim_ok = (vec.length > 1e-4) and (cam_fwd.dot(to_center) >= 0.85)

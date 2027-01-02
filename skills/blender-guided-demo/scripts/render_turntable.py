@@ -112,7 +112,7 @@ def _compute_visible_bounds():
 
 
 def _freeze_scene_animations():
-    """Bekukan pose/transform objek pada frame awal & bersihkan action non-turntable agar objek tidak terbang saat orbit 360°."""
+    """Bekukan pose, transform, Shape Keys, & animasi data pada frame awal agar objek tidak terbang/berubah saat orbit 360°."""
     bpy.context.view_layer.update()
     for obj in list(bpy.data.objects):
         if obj.name.startswith("__Turntable_"):
@@ -131,6 +131,23 @@ def _freeze_scene_animations():
             mw = obj.matrix_world.copy()
             obj.animation_data_clear()
             obj.matrix_world = mw
+    # Bekukan animasi Shape Keys agar ekspresi/morph tidak berubah sendiri selama 360° turntable
+    for sk in list(bpy.data.shape_keys):
+        if sk.animation_data is not None:
+            saved_vals = [(kb.name, float(kb.value)) for kb in sk.key_blocks]
+            sk.animation_data_clear()
+            for kb_name, kb_val in saved_vals:
+                kb = sk.key_blocks.get(kb_name)
+                if kb is not None:
+                    kb.value = kb_val
+    # Bersihkan animasi data non-turntable (material/lampu/kurva/world/node_group) agar tampilan tetap stabil
+    for pool in (bpy.data.meshes, bpy.data.curves, bpy.data.materials, bpy.data.lights, bpy.data.worlds, bpy.data.node_groups):
+        for datablock in list(pool):
+            if getattr(datablock, "animation_data", None) is not None:
+                try:
+                    datablock.animation_data_clear()
+                except Exception:
+                    pass
     bpy.context.view_layer.update()
 
 
