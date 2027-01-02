@@ -334,6 +334,16 @@ jobs:
                     assert.equal(v4Put.ok, true, 'PUT /api/projects/plan schema v4 must succeed');
                     // 2 intro + 3 build + 2 edit + 1 ramp + 1 mech + 1 focus + 0 wire + 3 mat + 5 studio (floor/key/fill/rim/rendered) + 1 final = 19
                     assert.equal(v4Put.plan.total_steps, 19, 'Expected exact schema v4 total_steps=19 after Edit Bab reorder + wireframe off');
+                    // Regression tests (v0.30.0): anti black-emission .obj, world-space mechanical rotation, Studio feature toggles, non-Principled BSDF, 2D/shared curves, mesh_build_safe, ui.html v4 summary & contact_sheet dedup
+                    assert.ok(impSrc23.includes('def _color_is_nonblack') && impSrc23.includes('BSDF_GLASS') && impSrc23.includes('BSDF_METALLIC') && impSrc23.includes('is_2d_filled') && impSrc23.includes('mesh_build_safe') && impSrc23.includes('plugin_feats') && impSrc23.includes('space=\x22WORLD\x22'), 'import_blend_to_demo.py missing v0.30.0 hardening fixes');
+                    assert.ok(coreSrc24.includes('space=\x22LOCAL\x22') && coreSrc24.includes('space_u == \x22WORLD\x22') && coreSrc24.includes('obj.data.users > 1'), 'blender_demo_core.py missing v0.30.0 world-space rotation or shared curve decoupling');
+                    const upSumMatch = uiSrc22.match(/function updatePlanSummary\(\) \{([\s\S]*?)\n  \}/);
+                    assert.ok(upSumMatch && upSumMatch[1].includes('editCount') && upSumMatch[1].includes('studioSteps'), 'ui.html updatePlanSummary must match schema v4 formula');
+                    fs.writeFileSync(path.join(pDir, 'renders', 'contact_sheet.png'), Buffer.alloc(64, 0x89));
+                    fs.writeFileSync(path.join(pDir, 'contact_sheet.png'), Buffer.alloc(64, 0x89));
+                    const dedupOv = await (await fetch(base + '/api/overview')).json();
+                    const dedupProj = dedupOv.projects.find(x => x.slug === 'ci_demo');
+                    assert.ok(dedupProj.extra_renders.includes('renders/contact_sheet.png') && !dedupProj.extra_renders.includes('contact_sheet.png'), 'scanProjects must not duplicate root contact_sheet.png when renders/contact_sheet.png exists');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

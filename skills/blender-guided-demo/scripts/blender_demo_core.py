@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.29.0 — Universal Cinematic Auto-Director (Import 3D Setara Demo Custom Ultra-Detail):
+Versi: 0.30.0 — Hardening v17: World-Space Mechanical Rotations, Shared Curve Decoupling, .OBJ Emission & Feature Toggles:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.29.0"
+CORE_VERSION = "0.30.0"
 
 _I18N = {
     "id": {
@@ -2721,6 +2721,13 @@ class DemoDirector:
                 o.hide_viewport = False
                 o.hide_render = False
                 if o.type == "CURVE":
+                    if o.data is not None and o.data.users > 1:
+                        obj_slots = [(idx_s, s.material) for idx_s, s in enumerate(o.material_slots) if s.link == "OBJECT"]
+                        o.data = o.data.copy()
+                        for idx_s, mat in obj_slots:
+                            if idx_s < len(o.material_slots):
+                                o.material_slots[idx_s].link = "OBJECT"
+                                o.material_slots[idx_s].material = mat
                     c_start, c_end = orig_curve_ranges.get(o.name, (0.0, 1.0))
                     state["curve_ranges"][o.name] = (c_start, c_end)
                     o["_demo_curve_target_end"] = c_end
@@ -3018,6 +3025,14 @@ class DemoDirector:
                 c_end = float(getattr(obj.data, "bevel_factor_end", 1.0))
                 if c_end <= c_start + 1e-4:
                     c_start, c_end = 0.0, 1.0
+                # Pisahkan datablock Curve bersama agar langkah ini tidak ikut menyusutkan kurva lain yg sudah tampil!
+                if obj.data is not None and obj.data.users > 1:
+                    obj_slots = [(idx_s, s.material) for idx_s, s in enumerate(obj.material_slots) if s.link == "OBJECT"]
+                    obj.data = obj.data.copy()
+                    for idx_s, mat in obj_slots:
+                        if idx_s < len(obj.material_slots):
+                            obj.material_slots[idx_s].link = "OBJECT"
+                            obj.material_slots[idx_s].material = mat
                 state["c_start"] = c_start
                 state["c_end"] = c_end
                 obj["_demo_curve_target_end"] = c_end
@@ -3096,9 +3111,9 @@ class DemoDirector:
                 obj.hide_render = hide_init
                 c_start, c_end = 0.0, 1.0
                 if obj.type == "CURVE":
-                    # Pisahkan datablock bersama saat stagger aktif agar kurva kedua tidak menyusutkan kurva pertama!
+                    # Pisahkan datablock bersama (termasuk lintas langkah!) agar tidak menyusutkan kurva lain yang sudah tampil!
                     ptr = obj.data.as_pointer() if obj.data is not None else 0
-                    if stagger > 0.0 and n > 1 and ptr in seen_curve_ptrs and obj.data is not None:
+                    if obj.data is not None and (obj.data.users > 1 or (stagger > 0.0 and n > 1 and ptr in seen_curve_ptrs)):
                         obj_slots = [(idx_s, s.material) for idx_s, s in enumerate(obj.material_slots) if s.link == "OBJECT"]
                         obj.data = obj.data.copy()
                         for idx_s, mat in obj_slots:
@@ -3207,9 +3222,10 @@ class DemoDirector:
 
         self.add_phase(dur, _start, _tick)
 
-    def add_object_transform_phase(self, objs_fn, idx, desc, rot_delta_deg=(0.0, 0.0, 0.0), loc_delta=(0.0, 0.0, 0.0), ping_pong=True, dur=2.2, shortcut="R → Uji Gerak", keys=("R",), mouse_btn="LMB"):
-        """Animasikan rotasi/translasi objek secara halus (mendukung EULER & QUATERNION!), lalu kembali rapi jika ping_pong=True."""
+    def add_object_transform_phase(self, objs_fn, idx, desc, rot_delta_deg=(0.0, 0.0, 0.0), loc_delta=(0.0, 0.0, 0.0), ping_pong=True, dur=2.2, shortcut="R → Uji Gerak", keys=("R",), mouse_btn="LMB", space="LOCAL"):
+        """Animasikan rotasi/translasi objek secara halus (EULER/QUATERNION/AXIS_ANGLE; space='WORLD' anti-oleng roda/engsel!), kembali rapi bila ping_pong=True."""
         state = {}
+        space_u = str(space or "LOCAL").upper()
 
         def _start():
             exit_edit_mode()
@@ -3221,6 +3237,30 @@ class DemoDirector:
             state["rot0_e"] = [o.rotation_euler.copy() for o in objs]
             state["rot0_q"] = [o.rotation_quaternion.copy() for o in objs]
             state["rot0_aa"] = [tuple(o.rotation_axis_angle) for o in objs]
+            q0_list = []
+            pq_list = []
+            pinv_m3_list = []
+            for o, rm, r0_e, r0_q, r0_aa in zip(objs, state["rot_mode"], state["rot0_e"], state["rot0_q"], state["rot0_aa"]):
+                if rm == "QUATERNION":
+                    q0_list.append(r0_q.copy())
+                elif rm == "AXIS_ANGLE":
+                    ax_v = Vector(r0_aa[1:4])
+                    q0_list.append(Matrix.Rotation(r0_aa[0], 3, ax_v).to_quaternion() if ax_v.length > 1e-6 else Euler((0, 0, 0), "XYZ").to_quaternion())
+                else:
+                    q0_list.append(r0_e.to_quaternion())
+                if space_u == "WORLD" and o.parent is not None:
+                    pm = _object_parent_space(o)
+                    pq_list.append(pm.to_quaternion())
+                    try:
+                        pinv_m3_list.append(pm.inverted().to_3x3())
+                    except Exception:
+                        pinv_m3_list.append(None)
+                else:
+                    pq_list.append(None)
+                    pinv_m3_list.append(None)
+            state["q0"] = q0_list
+            state["pq"] = pq_list
+            state["pinv_m3"] = pinv_m3_list
             state["center"] = compute_bounds(objs, include_hidden=True)["center"] if objs else Vector((0.0, 0.0, 0.0))
             select_only(objs)
             self.mouse_start = get_cursor_pos()
@@ -3233,17 +3273,32 @@ class DemoDirector:
             rd = Vector([math.radians(a) for a in rot_delta_deg])
             ld = Vector(loc_delta)
             dq = Euler((rd.x * w, rd.y * w, rd.z * w), "XYZ").to_quaternion()
-            for o, l0, rm, r0_e, r0_q, r0_aa in zip(objs, state["loc0"], state["rot_mode"], state["rot0_e"], state["rot0_q"], state["rot0_aa"]):
-                o.location = l0 + ld * w
-                if rm == "QUATERNION":
-                    o.rotation_quaternion = r0_q @ dq
-                elif rm == "AXIS_ANGLE":
-                    q0 = Matrix.Rotation(r0_aa[0], 3, Vector(r0_aa[1:4])).to_quaternion() if Vector(r0_aa[1:4]).length > 1e-6 else Euler((0, 0, 0), "XYZ").to_quaternion()
-                    ax, ang = (q0 @ dq).to_axis_angle()
-                    o.rotation_axis_angle = (ang, ax.x, ax.y, ax.z)
+            for o, l0, rm, r0_e, r0_q, r0_aa, q0, pq, pinv_m3 in zip(
+                objs, state["loc0"], state["rot_mode"], state["rot0_e"], state["rot0_q"], state["rot0_aa"],
+                state["q0"], state["pq"], state["pinv_m3"],
+            ):
+                if space_u == "WORLD":
+                    o.location = l0 + (pinv_m3 @ (ld * w)) if pinv_m3 is not None else (l0 + ld * w)
+                    dq_eff = (pq.inverted() @ dq @ pq) if pq is not None else dq
+                    q_new = dq_eff @ q0
+                    if rm == "QUATERNION":
+                        o.rotation_quaternion = q_new
+                    elif rm == "AXIS_ANGLE":
+                        ax, ang = q_new.to_axis_angle()
+                        o.rotation_axis_angle = (ang, ax.x, ax.y, ax.z)
+                    else:
+                        order = r0_e.order if getattr(r0_e, "order", None) in ("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX") else "XYZ"
+                        o.rotation_euler = q_new.to_euler(order, r0_e)
                 else:
-                    order = r0_e.order if getattr(r0_e, "order", None) in ("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX") else "XYZ"
-                    o.rotation_euler = Euler((r0_e.x + rd.x * w, r0_e.y + rd.y * w, r0_e.z + rd.z * w), order)
+                    o.location = l0 + ld * w
+                    if rm == "QUATERNION":
+                        o.rotation_quaternion = r0_q @ dq
+                    elif rm == "AXIS_ANGLE":
+                        ax, ang = (q0 @ dq).to_axis_angle()
+                        o.rotation_axis_angle = (ang, ax.x, ax.y, ax.z)
+                    else:
+                        order = r0_e.order if getattr(r0_e, "order", None) in ("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX") else "XYZ"
+                        o.rotation_euler = Euler((r0_e.x + rd.x * w, r0_e.y + rd.y * w, r0_e.z + rd.z * w), order)
             sp = project_3d_to_screen(state["center"])
             self.move_mouse_toward(sp, min(1.0, t * 1.3))
             self.hud.set_ring_3d(state["center"], alpha=0.82 * (1.0 - 0.4 * t))

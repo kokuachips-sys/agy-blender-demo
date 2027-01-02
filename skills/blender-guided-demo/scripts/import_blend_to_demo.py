@@ -2,7 +2,7 @@
 import_blend_to_demo.py — Konverter universal file .blend buatan sendiri menjadi proyek demo
 terpandu agy-blender-demo 100% portabel (berjalan penuh di background --background tanpa GUI!).
 
-Versi 0.11.0 — Universal Cinematic Auto-Director & 10 Edge-Case Hardening (v0.29.0):
+Versi 0.12.0 — Universal Cinematic Auto-Director & Hardening v17 (v0.30.0):
   1. Auto-Pack Tekstur Eksternal & Localize Library: cegah model berubah pink magenta saat portabel.
   2. Preservasi Parent EMPTY & ARMATURE: bake transform Empty GLB/FBX & pertahankan pose karakter rigged.
   3. Single Joined Mesh Auto-Split / Face-by-Face Mesh Build: pecah bagian loose/material atau pakai DemoBuild.
@@ -161,22 +161,49 @@ def _is_excluded_object_name(obj_name):
     return False
 
 
+def _color_is_nonblack(col_input):
+    """True bila input warna shader terhubung ke tekstur/node atau memiliki nilai RGB > 0.02 (bukan hitam murni)."""
+    if col_input is None:
+        return False
+    if getattr(col_input, "is_linked", False):
+        return True
+    try:
+        c = col_input.default_value
+        return max(float(c[0]), float(c[1]), float(c[2])) > 0.02
+    except Exception:
+        return False
+
+
 def _material_is_emissive(mat):
+    """Deteksi material emisi nyata (memeriksa Shader Group & memastikan Emission Color bukan hitam (0,0,0) khas .obj!)."""
     if mat is None:
         return False
-    nt = getattr(mat, "node_tree", None)
-    if nt is None:
+    seen = set()
+
+    def _walk(nt):
+        if nt is None:
+            return False
+        ptr = nt.as_pointer()
+        if ptr in seen:
+            return False
+        seen.add(ptr)
+        for node in getattr(nt, "nodes", []):
+            if node.type == "EMISSION":
+                st = node.inputs.get("Strength")
+                col = node.inputs.get("Color")
+                if st is not None and (st.is_linked or float(st.default_value) > 0.5) and _color_is_nonblack(col):
+                    return True
+            elif node.type == "BSDF_PRINCIPLED":
+                st = node.inputs.get("Emission Strength")
+                col = node.inputs.get("Emission Color") or node.inputs.get("Emission")
+                if st is not None and (st.is_linked or float(st.default_value) > 0.5) and _color_is_nonblack(col):
+                    return True
+            elif node.type == "GROUP" and getattr(node, "node_tree", None) is not None:
+                if _walk(node.node_tree):
+                    return True
         return False
-    for node in nt.nodes:
-        if node.type == "EMISSION":
-            st = node.inputs.get("Strength")
-            if st is not None and float(st.default_value) > 0.5:
-                return True
-        elif node.type == "BSDF_PRINCIPLED":
-            st = node.inputs.get("Emission Strength")
-            if st is not None and (st.is_linked or float(st.default_value) > 0.5):
-                return True
-    return False
+
+    return _walk(getattr(mat, "node_tree", None))
 
 
 def _has_token(text, tokens):
@@ -195,56 +222,70 @@ def _has_token(text, tokens):
 
 
 def _classify_material_category(obj_name, mats, is_emissive):
-    """Klasifikasikan kategori PBR objek dari inspeksi Principled BSDF asli & semantik nama untuk reveal 1-6 tahap."""
+    """Klasifikasikan kategori PBR objek dari inspeksi BSDF asli (Principled/Glass/Glossy/Metallic/Group) & semantik nama."""
     if is_emissive:
         return "emissive"
     low_all = (str(obj_name or "") + " " + " ".join(m.name for m in mats if m is not None)).lower()
-    is_glass = False
-    is_metal = False
-    is_coat_body = False
-    is_matte_dark = False
+    flags = {"glass": False, "metal": False, "coat_body": False, "matte_dark": False}
+
+    def _inspect_tree(nt, seen):
+        if nt is None:
+            return
+        ptr = nt.as_pointer()
+        if ptr in seen:
+            return
+        seen.add(ptr)
+        for node in getattr(nt, "nodes", []):
+            nt_type = node.type
+            if nt_type == "GROUP" and getattr(node, "node_tree", None) is not None:
+                _inspect_tree(node.node_tree, seen)
+                continue
+            if nt_type in ("BSDF_GLASS", "BSDF_TRANSPARENT", "BSDF_REFRACTION"):
+                flags["glass"] = True
+                continue
+            if nt_type in ("BSDF_METALLIC", "BSDF_GLOSSY"):
+                flags["metal"] = True
+                continue
+            if nt_type != "BSDF_PRINCIPLED":
+                continue
+            try:
+                tr_in = node.inputs.get("Transmission Weight") or node.inputs.get("Transmission")
+                al_in = node.inputs.get("Alpha")
+                mt_in = node.inputs.get("Metallic")
+                rg_in = node.inputs.get("Roughness")
+                ct_in = node.inputs.get("Coat Weight") or node.inputs.get("Clearcoat")
+                bc_in = node.inputs.get("Base Color")
+                if (tr_in is not None and float(tr_in.default_value) > 0.20) or (al_in is not None and not al_in.is_linked and float(al_in.default_value) < 0.92):
+                    flags["glass"] = True
+                if mt_in is not None and float(mt_in.default_value) >= 0.50:
+                    flags["metal"] = True
+                if ct_in is not None and float(ct_in.default_value) >= 0.30 and not flags["metal"]:
+                    flags["coat_body"] = True
+                if rg_in is not None and float(rg_in.default_value) >= 0.62 and not flags["metal"]:
+                    if bc_in is not None and not bc_in.is_linked:
+                        col = bc_in.default_value
+                        lum = 0.2126 * float(col[0]) + 0.7152 * float(col[1]) + 0.0722 * float(col[2])
+                        if lum <= 0.14:
+                            flags["matte_dark"] = True
+            except Exception:
+                pass
+
     for m in mats:
         if m is None:
             continue
         if getattr(m, "surface_render_method", "") == "BLENDED":
-            is_glass = True
-        nt = getattr(m, "node_tree", None)
-        if nt is None:
-            continue
-        bsdf = core.find_node_by_type(nt, "Principled BSDF", "BSDF_PRINCIPLED")
-        if bsdf is None:
-            continue
-        try:
-            tr_in = bsdf.inputs.get("Transmission Weight") or bsdf.inputs.get("Transmission")
-            al_in = bsdf.inputs.get("Alpha")
-            mt_in = bsdf.inputs.get("Metallic")
-            rg_in = bsdf.inputs.get("Roughness")
-            ct_in = bsdf.inputs.get("Coat Weight") or bsdf.inputs.get("Clearcoat")
-            bc_in = bsdf.inputs.get("Base Color")
-            if (tr_in is not None and float(tr_in.default_value) > 0.20) or (al_in is not None and not al_in.is_linked and float(al_in.default_value) < 0.92):
-                is_glass = True
-            if mt_in is not None and float(mt_in.default_value) >= 0.50:
-                is_metal = True
-            if ct_in is not None and float(ct_in.default_value) >= 0.30 and not is_metal:
-                is_coat_body = True
-            if rg_in is not None and float(rg_in.default_value) >= 0.62 and not is_metal:
-                if bc_in is not None and not bc_in.is_linked:
-                    col = bc_in.default_value
-                    lum = 0.2126 * float(col[0]) + 0.7152 * float(col[1]) + 0.0722 * float(col[2])
-                    if lum <= 0.14:
-                        is_matte_dark = True
-        except Exception:
-            pass
+            flags["glass"] = True
+        _inspect_tree(getattr(m, "node_tree", None), set())
 
-    if is_glass or _has_token(low_all, ("glass", "kaca", "window", "jendela", "windshield", "lens", "lensa", "visor", "crystal", "acrylic")):
+    if flags["glass"] or _has_token(low_all, ("glass", "kaca", "window", "jendela", "windshield", "lens", "lensa", "visor", "crystal", "acrylic")):
         return "glass"
     if _has_token(low_all, ("tire", "tyre", "ban", "rubber", "karet", "tread", "caster", "gasket")):
         return "rubber_dark"
-    if is_metal or _has_token(low_all, ("metal", "steel", "baja", "chrome", "krom", "alum", "brass", "copper", "iron", "besi", "alloy", "velg", "rim", "exhaust", "knalpot", "chassis", "sasis", "axle", "gardan", "spring", "shock", "bolt", "baut")):
+    if flags["metal"] or _has_token(low_all, ("metal", "steel", "baja", "chrome", "krom", "alum", "brass", "copper", "iron", "besi", "alloy", "velg", "rim", "exhaust", "knalpot", "chassis", "sasis", "axle", "gardan", "spring", "shock", "bolt", "baut")):
         return "metal"
-    if is_coat_body or _has_token(low_all, ("body", "bodi", "paint", "cat", "cabin", "kabin", "hood", "kap", "door", "pintu", "roof", "atap", "seat", "jok", "dudukan", "sandaran", "backrest", "leather", "kulit", "fabric", "kain", "wood", "kayu", "wall", "dinding", "hull", "shell", "armor", "fender", "tabletop")):
+    if flags["coat_body"] or _has_token(low_all, ("body", "bodi", "paint", "cat", "cabin", "kabin", "hood", "kap", "door", "pintu", "roof", "atap", "seat", "jok", "dudukan", "sandaran", "backrest", "leather", "kulit", "fabric", "kain", "wood", "kayu", "wall", "dinding", "hull", "shell", "armor", "fender", "tabletop")):
         return "body"
-    if is_matte_dark or _has_token(low_all, ("bumper", "grille", "grill", "plastic", "plastik", "trim", "matte", "hitam", "dark")):
+    if flags["matte_dark"] or _has_token(low_all, ("bumper", "grille", "grill", "plastic", "plastik", "trim", "matte", "hitam", "dark")):
         return "rubber_dark"
     return "detail"
 
@@ -283,9 +324,9 @@ _SEMANTIC_CHAPTER_TITLES = {
 }
 
 
-def _build_material_groups(records, preset):
-    """Susun 1–6 tahap penerapan material PBR berdasarkan sifat shader BSDF asli & preset aktif."""
-    cap = _PRESET_CINEMATIC_CAPS.get(preset, _PRESET_CINEMATIC_CAPS["medium"])["mat_stages"]
+def _build_material_groups(records, preset, max_stages=None):
+    """Susun 1–6 tahap penerapan material PBR berdasarkan sifat shader BSDF asli, preset, & sakelar fitur Studio."""
+    cap = int(max_stages) if max_stages is not None else _PRESET_CINEMATIC_CAPS.get(preset, _PRESET_CINEMATIC_CAPS["medium"])["mat_stages"]
     all_names = [r["name"] for r in records]
     if cap <= 1 or len(records) < 4:
         return [{
@@ -536,7 +577,10 @@ def _detect_mechanical_tests(records, front_axis, max_tests):
             diag = max(0.02, float(r["diag"]))
             piv_dist = (o.matrix_world.translation - cen).length
             if diag * 0.08 <= piv_dist <= diag * 0.60:
-                rot_d = [16.0, 0.0, 0.0] if _has_token(low, ("hood", "kap", "tailgate", "backrest", "sandaran", "lid", "tutup")) else [0.0, 0.0, 22.0]
+                if _has_token(low, ("hood", "kap", "tailgate", "backrest", "sandaran", "lid", "tutup")):
+                    rot_d = [0.0, 16.0, 0.0] if front_axis in ("+X", "-X") else [16.0, 0.0, 0.0]
+                else:
+                    rot_d = [0.0, 0.0, 22.0]
                 tests.append({
                     "names": [r["name"]],
                     "rot_delta_deg": rot_d,
@@ -554,15 +598,22 @@ def _compute_obj_hints(records, cx, cy, cz, sx, sy, sz, radius, preset):
     """Hitung petunjuk animasi eksplosif 3D per objek (arah slide zona, kurva bevel endpoints, & hero shell Mesh Build)."""
     slide_d = max(0.015, min(1.35, radius * 0.28))
     cap_mb = _PRESET_CINEMATIC_CAPS.get(preset, _PRESET_CINEMATIC_CAPS["medium"])["mesh_builds"]
+    safe_mb_names = set()
+    for r in records:
+        if r["type"] != "MESH" or r["is_rigged"] or r["has_geo_nodes"] or r["polys"] > 18000:
+            continue
+        o_chk = bpy.data.objects.get(r["name"])
+        if o_chk is not None and any(m.type == "BUILD" for m in getattr(o_chk, "modifiers", [])):
+            continue
+        safe_mb_names.add(r["name"])
+
     mb_names = set()
     if cap_mb > 0 and len(records) >= 6:
         mb_pool = [
             r for r in records
-            if r["type"] == "MESH"
-            and not r["is_rigged"]
-            and not r["has_geo_nodes"]
+            if r["name"] in safe_mb_names
             and not r["is_emissive"]
-            and 40 <= r["polys"] <= 18000
+            and r["polys"] >= 40
         ]
         mb_pool.sort(key=lambda r: (-r["volume"], -r["polys"]))
         mb_names = {r["name"] for r in mb_pool[:cap_mb]}
@@ -588,18 +639,25 @@ def _compute_obj_hints(records, cx, cy, cz, sx, sy, sz, radius, preset):
             "center": [round(ox, 4), round(oy, 4), round(oz, 4)],
             "nx": round(nx, 3),
         }
+        if r["name"] in safe_mb_names:
+            h["mesh_build_safe"] = True
         if r["name"] in mb_names:
             h["mesh_build"] = True
 
-        # Deteksi CURVE bertubuh (bevel_depth / bevel_object / extrude) untuk animasi tumbuh pipa/kabel otomatis!
+        # Deteksi CURVE bertubuh (bevel_depth / bevel_object / extrude) yang mendukung animasi bevel_factor_end
+        # (kecualikan kurva 2D filled karena Blender mengabaikan bevel_factor pada spline 2D berisi!)
         o = bpy.data.objects.get(r["name"])
         if o is not None and o.type == "CURVE" and not r["is_rigged"] and not r["has_geo_nodes"] and o.data is not None:
+            is_2d_filled = (
+                getattr(o.data, "dimensions", "3D") == "2D"
+                and getattr(o.data, "fill_mode", "NONE") != "NONE"
+            )
             has_thick = (
                 float(getattr(o.data, "bevel_depth", 0.0) or 0.0) > 1e-5
                 or getattr(o.data, "bevel_object", None) is not None
                 or float(getattr(o.data, "extrude", 0.0) or 0.0) > 1e-5
             )
-            if has_thick and len(o.data.splines) > 0:
+            if has_thick and not is_2d_filled and len(o.data.splines) > 0:
                 sp0 = o.data.splines[0]
                 mw = o.matrix_world
                 if sp0.type == "BEZIER" and len(sp0.bezier_points) >= 2:
@@ -1745,9 +1803,27 @@ def _inspect_and_prepare_source_blend(cfg):
 
     order = cfg["order"]
     preset = cfg["preset"]
-    caps = _PRESET_CINEMATIC_CAPS.get(preset, _PRESET_CINEMATIC_CAPS["medium"])
+    # Hormati seluruh sakelar fitur di agy-blender-demo.settings.json (Blender Demo Studio)
+    plugin_feats = (core.load_plugin_settings() or {}).get("features") or {}
+    feat_edit = bool(plugin_feats.get("edit_mode", True))
+    feat_wire = bool(plugin_feats.get("wireframe_inspect", True))
+    feat_mech = bool(plugin_feats.get("mechanical_test", True))
+    feat_staged_mat = bool(plugin_feats.get("staged_materials", True))
+    feat_staged_studio = bool(plugin_feats.get("staged_studio_lights", True))
+    feat_click_each = bool(plugin_feats.get("click_each_ripples", True))
+
+    caps = dict(_PRESET_CINEMATIC_CAPS.get(preset, _PRESET_CINEMATIC_CAPS["medium"]))
+    if not feat_edit:
+        caps["edits"] = 0
+    if not feat_mech:
+        caps["mechs"] = 0
+    if not feat_staged_mat:
+        caps["mat_stages"] = 1
+    if not feat_staged_studio:
+        caps["staged_studio"] = False
+
     use_collection_chapters = (order == "collection") or (order == "smart" and len(unique_cols) >= 2)
-    include_wire = preset in ("high", "ultra")
+    include_wire = (preset in ("high", "ultra")) and feat_wire
     staged_studio = bool(caps["staged_studio"]) and len(records) >= 4
     emissive_count = sum(1 for r in records if r["is_emissive"])
 
@@ -1769,7 +1845,7 @@ def _inspect_and_prepare_source_blend(cfg):
     pool_hero_by_name = {r["name"]: r for r in pool_hero}
 
     # Hitung material groups, modifier ramps, mechanical tests, & obj hints SEBELUM membudget langkah bab
-    material_groups = _build_material_groups(records, preset)
+    material_groups = _build_material_groups(records, preset, max_stages=caps["mat_stages"])
     modifier_ramps = _detect_modifier_ramps(records, caps["ramps"])
     mechanical_tests = _detect_mechanical_tests(records, front_axis, caps["mechs"])
     obj_hints = _compute_obj_hints(records, cx, cy, cz, sx, sy, sz, radius, preset)
@@ -2011,6 +2087,7 @@ def _inspect_and_prepare_source_blend(cfg):
         "interior_mode": interior_mode,
         "single_mesh_build": single_mesh_build,
         "staged_studio": staged_studio,
+        "click_each_ripples": feat_click_each,
         "auto_split_mode": split_mode,
         "has_rich_emissive": has_rich_emissive,
         "bounds": {
@@ -2168,6 +2245,19 @@ class ImportedBlendDemoDirector(core.DemoDirector):
         # Turunkan sementara Subsurf viewport untuk kelancaran GPU saat animasi perakitan
         core.set_subsurf_preview_mode(self.col, preview=True, preview_levels=1)
 
+        # Inisialisasi target modifier_ramps ke v0 sejak awal agar komponen tidak melompat mundur (v1 -> v0 -> v1)
+        for mr in (PLAN.get("modifier_ramps") or []):
+            o_mr = self.objs.get(mr.get("name"))
+            if o_mr is None:
+                continue
+            mod_mr = o_mr.modifiers.get(mr.get("mod_name", ""))
+            if mod_mr is not None and hasattr(mod_mr, mr.get("prop", "")):
+                try:
+                    v0_init = int(round(mr["v0"])) if mr.get("is_int") else float(mr["v0"])
+                    setattr(mod_mr, mr["prop"], v0_init)
+                except Exception:
+                    pass
+
     def _restore_materials_for(self, names):
         for nm in names:
             obj = self.objs.get(nm)
@@ -2207,7 +2297,9 @@ class ImportedBlendDemoDirector(core.DemoDirector):
         step = 3
         anim_mode = PLAN.get("anim", "mixed")
         slide_h = max(0.015, min(1.35, radius * 0.28))
-        use_click_each = PLAN.get("preset") in ("high", "ultra")
+        _live_feats = (core.load_plugin_settings() or {}).get("features") or {}
+        _allow_click_each = bool(_live_feats.get("click_each_ripples", PLAN.get("click_each_ripples", True)))
+        use_click_each = _allow_click_each and (PLAN.get("preset") in ("high", "ultra"))
         use_mesh_build = bool(PLAN.get("single_mesh_build"))
         obj_hints = PLAN.get("obj_hints") or {}
         n_chaps = max(1, len(PLAN["chapters"]))
@@ -2330,6 +2422,7 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                     and anim_mode == "mixed"
                     and len(names) <= 2
                     and any(obj_hints.get(n, {}).get("mesh_build") for n in names)
+                    and all(obj_hints.get(n, {}).get("mesh_build_safe", False) for n in names)
                 )
 
                 if use_mesh_build or is_hero_mb:
@@ -2461,6 +2554,7 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                 dur=2.0,
                 shortcut="R → Uji Gerak" if not is_en else "R → Motion Test",
                 keys=("R",),
+                space="WORLD",
             )
             step += 1
 
@@ -2526,6 +2620,29 @@ class ImportedBlendDemoDirector(core.DemoDirector):
         # Pulihkan Subsurf penuh sebelum Studio Showcase
         self.add_phase(0.05, lambda: core.set_subsurf_preview_mode(self.col, preview=False), scale_by_speed=False)
 
+        def _post_studio_tune():
+            if PLAN.get("has_rich_emissive") and bpy.context.scene.world:
+                nt = core.ensure_nodes(bpy.context.scene.world)
+                bg = core.find_node_by_type(nt, "Background", "BACKGROUND")
+                if bg:
+                    bg.inputs["Color"].default_value = (0.09, 0.10, 0.13, 1.0)
+                    bg.inputs["Strength"].default_value = 0.60
+            if PLAN.get("interior_mode"):
+                # Nyalakan lampu interior asli, turunkan Lantai_Studio sedikit, & buka cutaway plafon agar isi ruangan jelas!
+                for lt in self.interior_lights:
+                    lt.hide_viewport = False
+                    lt.hide_render = False
+                for nm in PLAN.get("cutaway_objects", []):
+                    o = self.objs.get(nm)
+                    if o is not None:
+                        o.hide_viewport = True
+                        o.hide_render = True
+                fl = bpy.data.objects.get("Lantai_Studio")
+                if fl is not None:
+                    fl_b = core.compute_bounds(self.col, include_hidden=False)
+                    base_fz = 0.0 if abs(fl_b["min"].z) <= 0.02 else float(fl_b["min"].z)
+                    fl.location.z = base_fz - 0.025
+
         # Studio 4-Langkah Bertahap (High/Ultra: Lantai -> Key -> Fill -> Rim -> Rendered) atau 1-Tahap (Low/Medium)
         if PLAN.get("staged_studio"):
             stage_specs = [
@@ -2545,6 +2662,8 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                     dur=1.45,
                     shortcut=stg_sc,
                 )
+                if stg_key == "floor" and (PLAN.get("interior_mode") or PLAN.get("has_rich_emissive")):
+                    self.add_phase(0.02, _post_studio_tune, scale_by_speed=False)
                 step += 1
 
         self.add_rendered_studio_phase(
@@ -2555,29 +2674,6 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             lambda: self.floor_mat,
             dur=2.2,
         )
-
-        def _post_studio_tune():
-            if PLAN.get("has_rich_emissive") and bpy.context.scene.world:
-                nt = core.ensure_nodes(bpy.context.scene.world)
-                bg = core.find_node_by_type(nt, "Background", "BACKGROUND")
-                if bg:
-                    bg.inputs["Color"].default_value = (0.09, 0.10, 0.13, 1.0)
-                    bg.inputs["Strength"].default_value = 0.60
-            if PLAN.get("interior_mode"):
-                # Nyalakan lampu interior asli, turunkan Lantai_Studio sedikit, & buka cutaway plafon agar isi ruangan jelas!
-                for lt in self.interior_lights:
-                    lt.hide_viewport = False
-                    lt.hide_render = False
-                fl = bpy.data.objects.get("Lantai_Studio")
-                if fl is not None:
-                    fl_b = core.compute_bounds(self.col, include_hidden=False)
-                    base_fz = 0.0 if abs(fl_b["min"].z) <= 0.02 else float(fl_b["min"].z)
-                    fl.location.z = base_fz - 0.025
-                for nm in PLAN.get("cutaway_objects", []):
-                    o = self.objs.get(nm)
-                    if o is not None:
-                        o.hide_viewport = True
-                        o.hide_render = True
 
         self.add_phase(0.05, _post_studio_tune, scale_by_speed=False)
         step += 1

@@ -1,6 +1,6 @@
 # Kebijakan Keamanan (`SECURITY.md`)
 
-## Model Keamanan & Transparansi Teknis (`v0.29.0`)
+## Model Keamanan & Transparansi Teknis (`v0.30.0`)
 
 `agy-blender-demo` dirancang dengan prinsip keamanan lokal berlapis tanpa ketergantungan server pihak ketiga:
 

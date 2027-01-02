@@ -2,6 +2,18 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.30.0] — 2027-01-02
+
+### Fixed & Hardened (8 Perbaikan Auto-Director: Anti Emisi Hitam `.obj`, Rotasi Mekanis Ruang Dunia, 6 Sakelar Studio, Shader Cycles, Kurva 2D/Shared & UI `Edit Bab`)
+- **Anti False-Positive Emisi Hitam pada Semua File `.obj` (`import_blend_to_demo.py`):** menambahkan `_color_is_nonblack()` dan traversal Shader `GROUP` di `_material_is_emissive()`, mencegah material `.obj`/`.mtl` (`Ke 0 0 0` → `Emission Strength = 1.0`, `Emission Color = (0,0,0)`) salah dicap lampu menyala yang sebelumnya meruntuhkan 6 bab menjadi 1 bab, 5 tahap PBR menjadi 2, serta menggelapkan studio (`has_rich_emissive`).
+- **Uji Mekanis Ruang Dunia Anti-Oleng (`blender_demo_core.py` `v0.30.0`, `import_blend_to_demo.py`):** menambahkan parameter `space="WORLD"` pada `add_object_transform_phase()` (komposisi kuaternion dunia `dq @ q0` untuk `Euler`, `QUATERNION`, & `AXIS_ANGLE`, serta dukungan parent), menghilangkan oleng poros `45° → 0.00°` pada roda silinder ber-`rot_y=90°` & menyamakan arah putar roda kiri/kanan ber-`rot_z=180°` (seperti Jimny), sekaligus menyelaraskan sumbu engsel kap/sandaran terhadap `front_axis` (`±X` → sumbu Y).
+- **Paritas Rumus Langkah `schema_version: 4` di Modal `Edit Bab` (`sidecars/blender_studio/ui.html`):** memperbarui `updatePlanSummary()` agar menyertakan `edit_heroes`, `modifier_ramps`, `mechanical_tests`, `focus_steps`, dan `staged_studio` (`5` vs `1`), cocok 100% dengan `handlePutProjectPlan()`.
+- **Kepatuhan Penuh 6 Sakelar Fitur Studio saat `+ Import Model 3D` (`import_blend_to_demo.py`):** membaca `features` dari `agy-blender-demo.settings.json` (`edit_mode`, `wireframe_inspect`, `mechanical_test`, `staged_materials`, `staged_studio_lights`, & `click_each_ripples` termasuk cek dinamis saat runtime).
+- **Klasifikasi PBR Shader Non-Principled (`import_blend_to_demo.py`):** `_classify_material_category()` kini turut mengenali `BSDF_GLASS`/`BSDF_TRANSPARENT`/`BSDF_REFRACTION` (`glass`), `BSDF_METALLIC`/`BSDF_GLOSSY` (`metal`), serta Shader `GROUP` bersarang meski nama material generik.
+- **Kurva 2D Filled & Dekopling Datablock Kurva Bersama Lintas Langkah (`import_blend_to_demo.py`, `blender_demo_core.py`):** mengecualikan kurva 2D berisi (`dimensions == '2D'`, `fill_mode != 'NONE'`) dari `curve_pts` agar tetap beranimasi via Scale/Slide, serta memisahkan datablock `Curve` bersama (`users > 1`, menjaga slot material `OBJECT`) di `add_tube_phase()`, `add_tubes_phase()`, dan `add_mesh_build_phase()`.
+- **Proteksi `Hero Mesh Build` (`mesh_build_safe`) (`import_blend_to_demo.py`):** mensyaratkan seluruh objek dalam grup aman (`all(...)`, non-GN, non-rigged, `<= 18k` poly, tanpa modifier `BUILD` eksisting) agar `DemoBuild` tidak pernah bocor ke objek rekan Geometry Nodes/rigged.
+- **Polish `Modifier Ramp`, Timing `Staged Studio` Interior, & Deduplikasi Galeri (`import_blend_to_demo.py`, `sidecars/blender_studio/main.mjs`):** inisialisasi `modifier_ramps` ke `v0` sejak `_load_source_objects()` (anti lompatan mundur `v1 → v0 → v1`), menerapkan offset `Lantai_Studio` & sembunyi cutaway interior segera setelah tahap `floor`, serta mencegah duplikasi thumbnail `contact_sheet.png` akar di `scanProjects()` bila `renders/contact_sheet.png` sudah tersedia.
+
 ## [0.29.0] — 2027-01-02
 
 ### Added — Universal Cinematic Auto-Director (`import_blend_to_demo.py` `schema_version: 4`, `sidecars/blender_studio/main.mjs`)
