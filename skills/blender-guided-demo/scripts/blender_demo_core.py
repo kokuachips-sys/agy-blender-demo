@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.25.0 — Hardening v11: Pitch-Black World Recovery, Sandbox-Safe Installer, Diacritic Auto-Slug & Dynamic UI Version:
+Versi: 0.25.1 — Hardening v12: Camera Scale Normalization & Strict JSON Object Validation:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.25.0"
+CORE_VERSION = "0.25.1"
 
 _I18N = {
     "id": {
@@ -1106,6 +1106,7 @@ def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
                 c.delta_rotation_euler = (0.0, 0.0, 0.0)
                 c.delta_rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
                 c.matrix_world = mw
+            c.scale = (1.0, 1.0, 1.0)
         except Exception:
             pass
         if getattr(c, "data", None) is not None:

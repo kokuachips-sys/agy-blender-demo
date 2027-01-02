@@ -1,7 +1,7 @@
 {
   "name": "agy-blender-demo",
   "displayName": "Blender Guided Demo Studio",
-  "version": "0.25.0",
+  "version": "0.25.1",
   "description": "Portable, record-ready inside-Blender 3D modeling guided demo engine & Blender Demo Studio settings panel for Antigravity: switch Low/Medium/High/Ultra detail presets, playback speed, GPU backend, feature flags, and manage local Blender demo projects with zero pip/add-on/MCP dependencies.",
   "author": {
     "name": "kokuachips-sys",

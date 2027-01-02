@@ -775,11 +775,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.25.0</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.25.1</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine <span id="pluginVersionSub">v0.25.0</span> &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine <span id="pluginVersionSub">v0.25.1</span> &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -815,7 +815,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> <span id="pluginVersionCoreDesc">v0.25.0</span> tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> <span id="pluginVersionCoreDesc">v0.25.1</span> tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -1263,7 +1263,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    const verText = 'v' + (ov.plugin?.version || '0.25.0');
+    const verText = 'v' + (ov.plugin?.version || '0.25.1');
     document.getElementById('pluginVersion').textContent = verText;
     const verSub = document.getElementById('pluginVersionSub');
     if (verSub) verSub.textContent = verText;
@@ -1543,7 +1543,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.25.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.25.1')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -2332,7 +2332,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.25.0'}.json`;
+      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.25.1'}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();

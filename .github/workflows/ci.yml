@@ -291,6 +291,14 @@ jobs:
                     assert.ok(uiSrc22.includes('pluginVersionCoreDesc') && !uiSrc22.includes('blender_demo_core.py</code> v0.22.0'), 'ui.html must bind dynamic #pluginVersionCoreDesc without stale v0.22.0');
                     assert.ok(coreSrc24.includes('is_pitch_black'), 'blender_demo_core.py must recover pitch-black Strength=0/Color=0 world');
                     assert.ok(instPs1.includes('if (\x24startupDir)'), 'install.ps1 must guard empty Startup folder path');
+                    // Regression tests (v0.25.1): reject JSON array payloads (400) & camera scale reset in core
+                    const arrSet = await fetch(base + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '[1,2,3]' });
+                    assert.equal(arrSet.status, 400, 'JSON array on PUT /api/settings must return 400');
+                    const arrCal = await fetch(base + '/api/calibration', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '[1,2,3]' });
+                    assert.equal(arrCal.status, 400, 'JSON array on PUT /api/calibration must return 400');
+                    const arrImp = await fetch(base + '/api/config/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '[1,2,3]' });
+                    assert.equal(arrImp.status, 400, 'JSON array on POST /api/config/import must return 400');
+                    assert.ok(coreSrc24.includes('c.scale = (1.0, 1.0, 1.0)'), 'blender_demo_core.py must normalize camera scale');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

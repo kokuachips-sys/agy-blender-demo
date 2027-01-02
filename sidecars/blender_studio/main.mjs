@@ -172,7 +172,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.25.0' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.25.1' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -694,7 +694,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.25.0');
+    const currentPluginVer = String(PLUGIN_META.version || '0.25.1');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -755,7 +755,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.25.0',
+      version: PLUGIN_META.version || '0.25.1',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -789,7 +789,7 @@ function handleGetSettings() {
 }
 
 function handlePutSettings(data) {
-  if (!data || typeof data !== 'object') {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return { status: 400, body: { ok: false, error: 'Payload pengaturan tidak valid.' } };
   }
   if (typeof data.output_dir === 'string' && data.output_dir.trim()) {
@@ -1147,7 +1147,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.25.0').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.25.1').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1275,7 +1275,7 @@ function saveCalibrationAtomic(cal) {
 }
 
 function handlePutCalibration(data) {
-  if (!data || typeof data !== 'object') {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return { status: 400, body: { ok: false, error: 'Payload kalibrasi tidak valid.' } };
   }
   const clean = sanitizeCalibration(data, loadGlobalCalibration());
@@ -1349,7 +1349,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.25.0'),
+      plugin_version: String(PLUGIN_META.version || '0.25.1'),
       updated_count: updated.length,
       updated_projects: updated,
       skipped_busy: skippedBusy,
@@ -1964,7 +1964,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.25.0'),
+        plugin_version: String(PLUGIN_META.version || '0.25.1'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -1974,13 +1974,13 @@ function handleExportConfig() {
 }
 
 function handleImportConfig(data) {
-  const src = (data && typeof data === 'object' && data.bundle && typeof data.bundle === 'object') ? data.bundle : data;
-  if (!src || typeof src !== 'object' || (!src.settings && !src.ui_calibration)) {
+  const src = (data && typeof data === 'object' && !Array.isArray(data) && data.bundle && typeof data.bundle === 'object' && !Array.isArray(data.bundle)) ? data.bundle : data;
+  if (!src || typeof src !== 'object' || Array.isArray(src) || (!src.settings && !src.ui_calibration)) {
     return { status: 400, body: { ok: false, error: 'File JSON backup tidak valid — harus berisi "settings" atau "ui_calibration".' } };
   }
   const current = loadSettings();
   let savedSettings = current;
-  if (src.settings && typeof src.settings === 'object') {
+  if (src.settings && typeof src.settings === 'object' && !Array.isArray(src.settings)) {
     const incoming = { ...src.settings };
     if (data?.include_paths !== true) {
       incoming.output_dir = current.output_dir;
@@ -2001,7 +2001,7 @@ function handleImportConfig(data) {
     });
   }
   let savedCal = loadGlobalCalibration();
-  if (src.ui_calibration && typeof src.ui_calibration === 'object') {
+  if (src.ui_calibration && typeof src.ui_calibration === 'object' && !Array.isArray(src.ui_calibration)) {
     savedCal = sanitizeCalibration(src.ui_calibration);
     saveCalibrationAtomic(savedCal);
   }
@@ -2856,7 +2856,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.25.0',
+            version: PLUGIN_META.version || '0.25.1',
             port,
           },
         });
@@ -3088,7 +3088,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.25.0'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.25.1'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

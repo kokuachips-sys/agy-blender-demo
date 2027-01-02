@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.25.1] — 2027-01-02
+
+### Fixed & Hardened (2 Perbaikan Normalisasi Skala Kamera & Validasi Payload Array JSON)
+- **Normalisasi `camera.scale = (1, 1, 1)` di `sanitize_render_scene()` (`blender_demo_core.py` `v0.25.1`):** mencegah kamera berskala `0` (singular) atau negatif `(-1, 1, 1)` pada `.blend` pihak ketiga menghasilkan gambar abu-abu kosong atau terbalik (mirror) di Cycles HQ, Contact Sheet, & Turntable MP4.
+- **Tolak Payload JSON Array `[...]` dengan `HTTP 400` (`main.mjs`):** menambahkan guard `Array.isArray()` pada `PUT /api/settings`, `PUT /api/calibration`, dan `POST /api/config/import` agar payload array ditolak konsisten bersama `null` dan primitif.
+
 ## [0.25.0] — 2027-01-02
 
 ### Fixed & Hardened (4 Perbaikan Installer Sandbox, World Gelap Total, Diakritik Auto-Slug & Label Versi Dinamis)
