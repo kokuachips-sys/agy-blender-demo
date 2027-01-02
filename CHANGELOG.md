@@ -2,6 +2,14 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.25.0] — 2027-01-02
+
+### Fixed & Hardened (4 Perbaikan Installer Sandbox, World Gelap Total, Diakritik Auto-Slug & Label Versi Dinamis)
+- **Guard `GetFolderPath("Startup"/"Desktop")` Kosong (`install.ps1`, `setup-desktop-autostart.ps1`):** mencegah crash `ParameterArgumentValidationErrorEmptyStringNotAllowed` pada `Join-Path` di Windows Sandbox, profil OneDrive yang belum tersinkron, atau akun non-interaktif dengan fallback aman ke `$env:APPDATA\...\Startup` dan `$env:USERPROFILE\Desktop`.
+- **Pemulihan Otomatis World Gelap Total (`blender_demo_core.py` `v0.25.0`):** `sanitize_render_scene()` kini mendeteksi node `Background` tanpa link yang memiliki `Strength <= 0.02` atau `Color` hitam pekat (`<= 0.01`) lalu memulihkannya ke studio netral `(0.19, 0.21, 0.24)`, `Strength=0.85` (tetap menghormati HDRI/Sky/Nishita maupun warna studio gelap sengaja seperti adegan emisi RGB).
+- **Normalisasi Diakritik pada Auto-Slug (`main.mjs`):** `sanitizeSlug()` kini menerapkan `.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')` sehingga nama file beraksen Latin (`Café – Kursi — 模型.glb`) berubah rapi menjadi `cafe-kursi` alih-alih `caf-kursi`.
+- **Bind Dinamis Label Versi Core di Panel Pengaturan (`ui.html`):** mengganti teks statis usang `v0.22.0` di kartu *Pemutaran & Lingkungan* menjadi `#pluginVersionCoreDesc` yang diperbarui otomatis bersama `#pluginVersion` & `#pluginVersionSub`.
+
 ## [0.24.0] — 2027-01-02
 
 ### Fixed & Hardened (5 Perbaikan Multi-Metaball Bake, Anti-Magenta Missing HDRI, ViewLayer Override Reset & Model-Only Missing-Tex)

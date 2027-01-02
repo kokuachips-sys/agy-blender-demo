@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.24.0 — Hardening v10: Missing-HDRI/Unlinked World Guard, ViewLayer Override Reset, Multi-Metaball Bake & Model-Only Missing-Tex Audit:
+Versi: 0.25.0 — Hardening v11: Pitch-Black World Recovery, Sandbox-Safe Installer, Diacritic Auto-Slug & Dynamic UI Version:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.24.0"
+CORE_VERSION = "0.25.0"
 
 _I18N = {
     "id": {
@@ -1060,7 +1060,17 @@ def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
                 for lk in list(vol_in.links):
                     nt.links.remove(lk)
             surf_in = out_w.inputs.get("Surface")
-            need_neutral_bg = (surf_in is not None and not surf_in.is_linked) or _tree_has_missing_image(nt)
+            is_pitch_black = False
+            if surf_in is not None and surf_in.is_linked:
+                src_nd = surf_in.links[0].from_node
+                if src_nd is not None and src_nd.type == "BACKGROUND":
+                    col_in = src_nd.inputs.get("Color")
+                    str_in = src_nd.inputs.get("Strength")
+                    col_unlinked = (col_in is not None and not col_in.is_linked)
+                    str_unlinked = (str_in is not None and not str_in.is_linked)
+                    if (str_unlinked and float(str_in.default_value) <= 0.02) or (col_unlinked and max(col_in.default_value[:3]) <= 0.01):
+                        is_pitch_black = True
+            need_neutral_bg = (surf_in is not None and not surf_in.is_linked) or is_pitch_black or _tree_has_missing_image(nt)
             if need_neutral_bg and surf_in is not None:
                 try:
                     for lk in list(surf_in.links):

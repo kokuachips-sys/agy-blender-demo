@@ -116,9 +116,16 @@ if ($WithDesktopAndAutoStart) {
     if ((Test-Path -LiteralPath $IconsIco) -and (Test-Path -LiteralPath $NewIco)) {
         Copy-Item -LiteralPath $NewIco -Destination $IconsIco -Force
     }
-    $startupVbs = Join-Path ([Environment]::GetFolderPath("Startup")) "agy-blender-demo.vbs"
-    $openVbs = Join-Path $ConfigRoot "icons\open-blender-studio.vbs"
-    foreach ($vbsFile in @($startupVbs, $openVbs)) {
+    $startupDir = [Environment]::GetFolderPath("Startup")
+    if (-not $startupDir -and $env:APPDATA) {
+        $startupDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup"
+    }
+    $vbsCandidates = @()
+    if ($startupDir) {
+        $vbsCandidates += (Join-Path $startupDir "agy-blender-demo.vbs")
+    }
+    $vbsCandidates += (Join-Path $ConfigRoot "icons\open-blender-studio.vbs")
+    foreach ($vbsFile in $vbsCandidates) {
         if (Test-Path -LiteralPath $vbsFile) {
             try {
                 $rawB = [System.IO.File]::ReadAllBytes($vbsFile)

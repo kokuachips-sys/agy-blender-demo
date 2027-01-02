@@ -286,6 +286,11 @@ jobs:
                     assert.ok(impSrc23.includes('_bake_metaballs_to_meshes') && impSrc23.includes('_collect_model_missing_textures'), 'import_blend_to_demo.py missing v0.24.0 Metaball bake or model-only missing_textures');
                     const coreSrc24 = fs.readFileSync('skills/blender-guided-demo/scripts/blender_demo_core.py', 'utf8');
                     assert.ok(coreSrc24.includes('material_override = None') && coreSrc24.includes('_tree_has_missing_image') && coreSrc24.includes('use_overwrite = True'), 'blender_demo_core.py missing v0.24.0 render sanitization guards');
+                    // Regression tests (v0.25.0): NFKD diacritic slug, dynamic #pluginVersionCoreDesc, pitch-black world recovery & empty GetFolderPath guard
+                    assert.ok(mainSrc21.includes('normalize(\x27NFKD\x27)'), 'main.mjs sanitizeSlug must fold NFKD diacritics');
+                    assert.ok(uiSrc22.includes('pluginVersionCoreDesc') && !uiSrc22.includes('blender_demo_core.py</code> v0.22.0'), 'ui.html must bind dynamic #pluginVersionCoreDesc without stale v0.22.0');
+                    assert.ok(coreSrc24.includes('is_pitch_black'), 'blender_demo_core.py must recover pitch-black Strength=0/Color=0 world');
+                    assert.ok(instPs1.includes('if ($startupDir)'), 'install.ps1 must guard empty Startup folder path');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

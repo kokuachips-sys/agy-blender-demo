@@ -20,19 +20,21 @@ $ConfigRoot  = Join-Path $env:USERPROFILE ".gemini\config"
 $PluginDir   = Join-Path $ConfigRoot "plugins\agy-blender-demo"
 $IconsDir    = Join-Path $ConfigRoot "icons"
 $DesktopDir  = [Environment]::GetFolderPath("Desktop")
+if (-not $DesktopDir -and $env:USERPROFILE) { $DesktopDir = Join-Path $env:USERPROFILE "Desktop" }
 $StartupDir  = [Environment]::GetFolderPath("Startup")
+if (-not $StartupDir -and $env:APPDATA) { $StartupDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup" }
 
 $IcoSrc      = Join-Path $PluginDir "assets\agy-blender-demo.ico"
 $StudioJs    = Join-Path $PluginDir "sidecars\blender_studio\main.mjs"
 $IcoDst      = Join-Path $IconsDir "agy-blender-demo.ico"
 $OpenPs1     = Join-Path $IconsDir "open-blender-studio.ps1"
 $OpenVbs     = Join-Path $IconsDir "open-blender-studio.vbs"
-$DesktopLnk  = Join-Path $DesktopDir "Blender Demo Studio.lnk"
-$StartupVbs  = Join-Path $StartupDir "agy-blender-demo.vbs"
+$DesktopLnk  = if ($DesktopDir) { Join-Path $DesktopDir "Blender Demo Studio.lnk" } else { "" }
+$StartupVbs  = if ($StartupDir) { Join-Path $StartupDir "agy-blender-demo.vbs" } else { "" }
 
 if ($Uninstall) {
     foreach ($f in @($DesktopLnk, $StartupVbs, $OpenPs1, $OpenVbs, $IcoDst)) {
-        if (Test-Path -LiteralPath $f) {
+        if ($f -and (Test-Path -LiteralPath $f)) {
             Remove-Item -LiteralPath $f -Force
             Write-Host "[REMOVED] $f" -ForegroundColor Yellow
         }
@@ -97,7 +99,8 @@ $openVbsContent = "Set WshShell = CreateObject(""WScript.Shell"")`r`nWshShell.Ru
 [System.IO.File]::WriteAllText($OpenVbs, $openVbsContent, [System.Text.Encoding]::Unicode)
 
 # 3. Shortcut Desktop dengan ikon kustom
-if (-not $NoDesktopShortcut) {
+if (-not $NoDesktopShortcut -and $DesktopLnk) {
+    New-Item -ItemType Directory -Force -Path $DesktopDir | Out-Null
     $wsh = New-Object -ComObject WScript.Shell
     $lnk = $wsh.CreateShortcut($DesktopLnk)
     $lnk.TargetPath = "$env:SystemRoot\System32\wscript.exe"
@@ -113,7 +116,8 @@ if (-not $NoDesktopShortcut) {
 }
 
 # 4. Auto-Start saat login Windows (UTF-16 LE Unicode, sama seperti agy-byom.vbs & 9router.vbs)
-if (-not $NoAutoStart) {
+if (-not $NoAutoStart -and $StartupVbs) {
+    New-Item -ItemType Directory -Force -Path $StartupDir | Out-Null
     $startupVbsContent = "Set WshShell = CreateObject(""WScript.Shell"")`r`nWshShell.Run """"""$NodeExe"""" """"$StudioJs"""" --standalone"", 0, False`r`n"
     [System.IO.File]::WriteAllText($StartupVbs, $startupVbsContent, [System.Text.Encoding]::Unicode)
     Write-Host "[OK] Auto-Start Windows dibuat: $StartupVbs" -ForegroundColor Green
