@@ -441,8 +441,51 @@ def _realize_collection_instances(excluded_col_objs):
         return 0
 
 
+def _bake_residual_shear(obj, target_world_mat, is_rigged=False):
+    """Pertahankan komponen matrix shear saat melepas parent berskala non-seragam atau delta transform.
+
+    Ketika mesh berotasi berada di bawah induk berskala non-seragam (mis. scale=(2,1,1) + rot_z=45°),
+    menyetel `obj.parent = None; obj.matrix_world = mw` membuang shear karena TRS murni hanya menyimpan
+    Location/Rotation/Scale. Residual 3x3 `T3^-1 @ M3` di-bake ke geometri lokal (dengan copy datablock
+    bila multi-user agar instance saudara tidak ikut terdeformasi, sambil menjaga slot material OBJECT).
+    """
+    if obj.parent is not None or obj.type != "MESH" or obj.data is None or is_rigged:
+        return False
+    if any(m.type == "ARMATURE" for m in getattr(obj, "modifiers", [])):
+        return False
+    trs_3 = obj.matrix_basis.to_3x3()
+    tgt_3 = target_world_mat.to_3x3()
+    if abs(trs_3.determinant()) < 1e-18:
+        return False
+    try:
+        res_3 = trs_3.inverted() @ tgt_3
+    except ValueError:
+        return False
+    err = max(
+        abs(res_3[r][c] - (1.0 if r == c else 0.0))
+        for r in range(3)
+        for c in range(3)
+    )
+    if err <= 1e-4:
+        return False
+    if obj.data.users > 1:
+        obj_slot_links = [(i, s.material) for i, s in enumerate(obj.material_slots) if s.link == "OBJECT"]
+        obj.data = obj.data.copy()
+        for idx, mat in obj_slot_links:
+            if idx < len(obj.material_slots):
+                obj.material_slots[idx].link = "OBJECT"
+                obj.material_slots[idx].material = mat
+    res_4 = res_3.to_4x4()
+    if getattr(obj.data, "shape_keys", None):
+        obj.data.transform(res_4, shape_keys=True)
+    else:
+        obj.data.transform(res_4)
+    obj.data.update()
+    return True
+
+
 def _preserve_armatures_and_bake_parents(kept_objs):
-    """Case 2 & 7: Pertahankan Armature/pose, bake parent Empty GLB/FBX, & netralkan Action/Constraint/Lock."""
+    """Case 2 & 7: Pertahankan Armature/pose, bake parent Empty GLB/FBX (+ shear), & netralkan Action/Constraint/Lock."""
     bpy.context.view_layer.update()
     kept_names = {o.name for o in kept_objs}
 
@@ -475,6 +518,7 @@ def _preserve_armatures_and_bake_parents(kept_objs):
     # Proses objek model dari induk ke anak agar matrix_world anak tetap konsisten
     baked_empty_parents = 0
     baked_mesh_parents = 0
+    baked_shears = 0
     cleared_actions = 0
     cleared_constraints = 0
     sorted_objs = sorted(kept_objs, key=_ancestor_depth)
@@ -515,17 +559,22 @@ def _preserve_armatures_and_bake_parents(kept_objs):
             was_model_parent = (o.parent.name in kept_names)
             o.parent = None
             o.matrix_world = world_mats[o.name]
+            if _bake_residual_shear(o, world_mats[o.name], is_rigged=False):
+                baked_shears += 1
             if was_model_parent:
                 baked_mesh_parents += 1
             else:
                 baked_empty_parents += 1
         elif not is_arm_child and (has_delta or cleared_actions > 0 or cleared_constraints > 0):
             o.matrix_world = world_mats[o.name]
+            if _bake_residual_shear(o, world_mats[o.name], is_rigged=False):
+                baked_shears += 1
 
     bpy.context.view_layer.update()
     return list(armature_objs.values()), {
         "baked_empty_parents": baked_empty_parents,
         "baked_mesh_parents": baked_mesh_parents,
+        "baked_shears": baked_shears,
         "cleared_actions": cleared_actions,
         "cleared_constraints": cleared_constraints,
     }
@@ -1028,8 +1077,10 @@ def _inspect_and_prepare_source_blend(cfg):
         if sup.parent is not None and sup.parent.name not in keep_all_names:
             sup.parent = None
             sup.matrix_world = mw_s
-        elif sup_has_delta:
+            _bake_residual_shear(sup, mw_s, is_rigged=False)
+        elif sup_has_delta and sup.parent is None:
             sup.matrix_world = mw_s
+            _bake_residual_shear(sup, mw_s, is_rigged=False)
         sup["_demo_mod_support"] = True
         sup.hide_viewport = True
         sup.hide_render = True
@@ -1138,6 +1189,7 @@ def _inspect_and_prepare_source_blend(cfg):
         f"[IMPORT_BLEND] Kept {len(records)} objects (filtered={len(skipped_reasons)}, "
         f"packed_tex={packed_textures}, missing_tex={len(missing_textures)}, "
         f"instances={realized_instances}, armatures={len(support_armatures)}, mod_support={len(support_mod_objs)}, "
+        f"shears={prep_stats.get('baked_shears', 0)}, "
         f"split={split_mode or 'none'}, front={front_axis}[{front_source}], interior={interior_mode})",
         flush=True,
     )

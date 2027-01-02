@@ -2,6 +2,11 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.25.2] — 2027-01-02
+
+### Fixed & Hardened (Preservasi Matrix Shear pada Parent Berskala Non-Seragam & Delta Transform)
+- **Preservasi Matrix Shear Saat Unparenting & Bake Delta (`import_blend_to_demo.py`):** menambahkan `_bake_residual_shear()` di `_preserve_armatures_and_bake_parents()` dan jalur `support_mod_objs`. Saat mesh berotasi (termasuk Boolean cutter) dilepas dari induk berskala non-seragam (mis. `scale=(2,1,1)` + `rot_z=45°`), komponen shear residual 3×3 (`T3⁻¹ @ M3`) yang terbuang oleh dekomposisi TRS murni kini di-bake presisi ke geometri lokal (dengan menyalin datablock bila multi-user sambil menjaga slot material `OBJECT`, mendukung `shape_keys=True`, dan tetap menjaga instancing 100% utuh pada objek non-shear).
+
 ## [0.25.1] — 2027-01-02
 
 ### Fixed & Hardened (2 Perbaikan Normalisasi Skala Kamera & Validasi Payload Array JSON)

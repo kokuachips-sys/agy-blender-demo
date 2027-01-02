@@ -299,6 +299,8 @@ jobs:
                     const arrImp = await fetch(base + '/api/config/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '[1,2,3]' });
                     assert.equal(arrImp.status, 400, 'JSON array on POST /api/config/import must return 400');
                     assert.ok(coreSrc24.includes('c.scale = (1.0, 1.0, 1.0)'), 'blender_demo_core.py must normalize camera scale');
+                    // Regression tests (v0.25.2): matrix shear baking on non-uniform parent unparenting
+                    assert.ok(impSrc23.includes('_bake_residual_shear') && impSrc23.includes('baked_shears') && impSrc23.includes('obj.data.transform('), 'import_blend_to_demo.py must preserve matrix shear via _bake_residual_shear');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }
