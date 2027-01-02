@@ -196,7 +196,7 @@ class ModelDemoDirector(core.DemoDirector):
             dur=2.5,
         )
 
-        # 13. Orbit showcase 360°
+        # 13. Orbit showcase 360° Hero Crane
         self.add_orbit_phase(
             13,
             "Putar 360° untuk memeriksa seluruh sudut model",
@@ -208,7 +208,9 @@ class ModelDemoDirector(core.DemoDirector):
             dist0=2.20,
             dist1=2.20,
             dur=5.2,
-            shortcut="Showcase Orbit",
+            shortcut="Showcase 360° Crane",
+            crane_pitch_wave=(8.0 if self.living_camera else 0.0),
+            dolly_zoom_ratio=(0.94 if self.living_camera else 1.0),
         )
 
         self.add_save_and_finish(

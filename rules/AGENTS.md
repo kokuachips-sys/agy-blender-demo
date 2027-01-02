@@ -15,7 +15,7 @@ Whenever the user asks to create, upgrade, inspect, or run a guided 3D modeling 
 3. **Honor Environment & Feature Switches**:
    - Save new demos under `<output_dir>\<slug>\` (default `%USERPROFILE%\blender-demo\<slug>\`) unless the user names a different path.
    - Match HUD, step titles, and collection names to `language` (`id` = Bahasa Indonesia, `en` = English) unless the user asks otherwise.
-   - Respect `gpu_backend` (`opengl` passes `--gpu-backend opengl`; `vulkan` omits it), `blender_exe` (if configured), and every boolean flag under `features` (`edit_mode`, `wireframe_inspect`, `mechanical_test`, `staged_materials`, `staged_studio_lights`, `click_each_ripples`, `show_hud`, `show_screencast`).
+   - Respect `gpu_backend` (`opengl` passes `--gpu-backend opengl`; `vulkan` omits it), `blender_exe` (if configured), `cinema_style` (`auto` / `clean` / `moody` / `blueprint`), and every boolean flag under `features` (`edit_mode`, `wireframe_inspect`, `mechanical_test`, `staged_materials`, `staged_studio_lights`, `click_each_ripples`, `curved_cyclorama`, `living_camera`, `chapter_cards`, `part_callouts`, `show_hud`, `show_screencast`).
    - **Headless-First Safety (`headless_first: true`)**: Never open a Blender GUI window or move the user's OS mouse cursor during build or testing without explicit user permission. Always verify silently first via `py_compile`, headless `model_geometry.py`, visual inspection of `contact_sheet.png`, and `run_headless_check.py`.
 
 4. **Always Keep Output Folders 100% Portable**:

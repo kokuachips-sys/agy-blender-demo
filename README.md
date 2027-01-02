@@ -238,11 +238,12 @@ agy-blender-demo/
 - [x] Panel **Blender Demo Studio** dual-mode (Sidecar + Standalone browser) dengan shortcut Desktop & auto-start
 - [x] **+ Import `.blend` Sendiri v0.10.0** (konverter universal dengan 10 proteksi edge-case: auto-pack tekstur anti-pink, bake Empty FBX/GLB & preservasi Armature/pose, auto-split single mesh / face-by-face Mesh Build, auto-center XY + auto-clip, multi-material `OBJECT`/`DATA` & scale negatif aman, Collection Instances & Geometry Nodes, bersih Action/Constraint, batas aman Edit Mode ≤25k poly, mode Interior Cutaway, & deteksi `front_axis` otomatis)
 - [x] Galeri multi-sudut Lightbox, **Cek Headless**, **Export GLB**, **Export SRT & YouTube Chapters**, **Render HQ Cycles**, **Update Engine Massal**, **Self-Update 1-Klik**, & **Kalibrasi UI Global**
-- [x] CI GitHub Actions otomatis (validasi JSON, JS, Python, PowerShell AST, & Studio API smoke test — Node 24 native)
-- [x] **Render turntable video animasi 360° MP4 (H.264 bawaan Blender, nol FFmpeg eksternal)** langsung dari Galeri Demo Studio + **Salin Chapters** 1-klik + **Hapus Proyek Aman** + **Cycles HQ Auto-GPU**
-- [x] **Universal 3D Importer (`+ Import Model 3D`)** — dukung penuh `.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, & `.stl` dengan 10 proteksi edge-case otomatis
+- [x] CI GitHub Actions otomatis (validasi JSON, JS, Python, PowerShell AST, & Studio API smoke test — Node 22 native)
+- [x] **Render turntable & Cinematic Product Reel MP4 (H.264 bawaan Blender, nol FFmpeg eksternal)** langsung dari Galeri Demo Studio + **Salin Chapters** 1-klik + **Hapus Proyek Aman** + **Cycles HQ Auto-GPU**
+- [x] **Universal 3D Importer (`+ Import Model 3D`)** — dukung penuh `.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, & `.stl` dengan 10 proteksi edge-case otomatis & **Cinematic Auto-Director**
 - [x] **Onboarding 1-Klik `+ Demo Contoh`** (`meja-minimalis-contoh`) & **1-Klik `Update Thumbnail`** (`render_sheet.py`) langsung dari Galeri Demo Studio
-- [x] **Editor Bab & Timeline Drag-and-Drop (`Edit Bab`)**, **1-Klik `Export ZIP Portabel`**, & **Backup/Restore Pengaturan JSON** langsung di Blender Demo Studio *(seluruh Roadmap inti tuntas!)*
+- [x] **Editor Bab & Timeline Drag-and-Drop (`Edit Bab`)**, **1-Klik `Export ZIP Portabel`**, & **Backup/Restore Pengaturan JSON** langsung di Blender Demo Studio
+- [x] **Cinema Grade Edition (`v0.31.0`)** — 360° Seamless Curved Infinity Cyclorama, 3 AgX Studio Moods (`Clean`/`Moody`/`Blueprint`), Light Dimmer Fade-In, Living Camera Micro-Drift & Hero Crane Orbit, Sym-Explode Kiri/Kanan, Chapter Title Cards, 3D Part Callouts, Final Beauty Close-Up Montage, & Cinematic Product Reel 4-Beat + DOF *(seluruh Roadmap tuntas!)*
 
 ---
 
