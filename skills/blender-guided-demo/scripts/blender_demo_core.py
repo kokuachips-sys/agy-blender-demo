@@ -1,6 +1,6 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.27.0 — Hardening v15: Mixed-Rig/GN GLB Export, Quaternion Camera Normalization, Partial/Shared Curves, Turntable Freeze, SURFACE/FONT Shear & Bracket-Safe .NET ZIP:
+Versi: 0.28.0 — Hardening v16: Unrealized Geometry Nodes Instances, Universal BONE/VERTEX Parent Space & Posed Armature GLB Export:
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +35,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.27.0"
+CORE_VERSION = "0.28.0"
 
 _I18N = {
     "id": {
@@ -439,20 +439,157 @@ def cleanup_temp_demo_modifiers():
             pass
 
 
+def _has_gn_modifier(obj):
+    return any(m.type == "NODES" for m in getattr(obj, "modifiers", []))
+
+
+def collect_gn_instance_stats(objs, depsgraph=None):
+    """Kumpulkan jumlah vert/poly, bounding box dunia, & material dari Geometry Nodes Instance-on-Points (tanpa Realize Instances).
+
+    Biaya nol (return {} langsung) bila tidak ada objek dengan modifier NODES.
+    Seluruh data diekstrak langsung di dalam loop depsgraph.object_instances (aman dari pointer sementara Blender).
+    """
+    gn_names = {
+        o.name for o in objs
+        if o is not None and o.name in bpy.data.objects and _has_gn_modifier(o)
+    }
+    if not gn_names:
+        return {}
+    dg = depsgraph or bpy.context.evaluated_depsgraph_get()
+    proto_cache = {}
+    stats = {}
+    for inst in dg.object_instances:
+        if not inst.is_instance or inst.parent is None:
+            continue
+        p_name = getattr(inst.parent, "name", "")
+        if p_name not in gn_names:
+            continue
+        io = inst.object
+        if io is None or io.type not in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
+            continue
+        d_ptr = io.data.as_pointer() if getattr(io, "data", None) is not None else 0
+        cached = proto_cache.get(d_ptr) if d_ptr else None
+        if cached is None:
+            nv_i, np_i, mats_i = 0, 0, []
+            if io.type == "MESH" and io.data is not None:
+                nv_i = len(io.data.vertices)
+                np_i = len(io.data.polygons)
+                mats_i = [m for m in getattr(io.data, "materials", []) if m is not None]
+            else:
+                me_tmp = None
+                try:
+                    me_tmp = io.to_mesh()
+                    if me_tmp is not None:
+                        nv_i = len(me_tmp.vertices)
+                        np_i = len(me_tmp.polygons)
+                        mats_i = [m for m in getattr(me_tmp, "materials", []) if m is not None]
+                except Exception:
+                    pass
+                finally:
+                    if me_tmp is not None:
+                        io.to_mesh_clear()
+            bb_i = [Vector(c) for c in io.bound_box] if getattr(io, "bound_box", None) else []
+            cached = (nv_i, np_i, mats_i, bb_i)
+            if d_ptr:
+                proto_cache[d_ptr] = cached
+        nv_i, np_i, mats_i, bb_i = cached
+        slot_mats = [s.material for s in getattr(io, "material_slots", []) if s.material is not None]
+        eff_mats = slot_mats or mats_i
+        if np_i == 0 and not bb_i:
+            continue
+        rec = stats.get(p_name)
+        if rec is None:
+            rec = {"count": 0, "verts": 0, "polys": 0, "min": None, "max": None, "materials": []}
+            stats[p_name] = rec
+        rec["count"] += 1
+        rec["verts"] += nv_i
+        rec["polys"] += np_i
+        for m in eff_mats:
+            m_orig = getattr(m, "original", None) or m
+            m_main = bpy.data.materials.get(m_orig.name) or m_orig
+            if m_main not in rec["materials"]:
+                rec["materials"].append(m_main)
+        if bb_i:
+            mw = inst.matrix_world
+            for c in bb_i:
+                pw = mw @ c
+                if rec["min"] is None:
+                    rec["min"] = pw.copy()
+                    rec["max"] = pw.copy()
+                else:
+                    rec["min"].x = min(rec["min"].x, pw.x)
+                    rec["min"].y = min(rec["min"].y, pw.y)
+                    rec["min"].z = min(rec["min"].z, pw.z)
+                    rec["max"].x = max(rec["max"].x, pw.x)
+                    rec["max"].y = max(rec["max"].y, pw.y)
+                    rec["max"].z = max(rec["max"].z, pw.z)
+    return stats
+
+
+def _object_parent_space(obj):
+    """Kembalikan matriks ruang induk eksak lintas semua parent_type (OBJECT, BONE, VERTEX, VERTEX_3, ARMATURE, dll.)."""
+    if obj.parent is None:
+        return None
+    mb = obj.matrix_basis
+    if abs(mb.determinant()) > 1e-12:
+        try:
+            return obj.matrix_world @ mb.inverted()
+        except ValueError:
+            pass
+    return obj.parent.matrix_world @ obj.matrix_parent_inverse
+
+
 def compute_bounds(targets, include_hidden=False):
-    """Hitung world-space bounding box dari Collection / Object / list / callable."""
+    """Hitung world-space bounding box dari Collection / Object / list / callable (termasuk Geometry Nodes unrealized instances)."""
     objs = _iter_target_objects(targets)
     bpy.context.view_layer.update()
+    valid_objs = [
+        o for o in objs
+        if o.name in bpy.data.objects
+        and o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
+        and (include_hidden or not o.hide_viewport)
+    ]
     pts = []
-    for o in objs:
-        if o.name not in bpy.data.objects or o.type not in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
-            continue
-        if not include_hidden and o.hide_viewport:
-            continue
+    need_gn_objs = []
+    for o in valid_objs:
+        has_gn = _has_gn_modifier(o)
         if hasattr(o, "bound_box") and o.bound_box:
-            mw = o.matrix_world
-            for corner in o.bound_box:
-                pts.append(mw @ Vector(corner))
+            bb0 = Vector(o.bound_box[0])
+            bb6 = Vector(o.bound_box[6])
+            if (bb6 - bb0).length > 1e-7 or not has_gn:
+                mw = o.matrix_world
+                for corner in o.bound_box:
+                    pts.append(mw @ Vector(corner))
+        if has_gn:
+            need_gn_objs.append(o)
+
+    if need_gn_objs:
+        # Untuk objek GN tersembunyi ketika include_hidden=True, tampilkan sementara agar depsgraph memancarkan instances-nya
+        unhid = []
+        if include_hidden:
+            for o in need_gn_objs:
+                if o.hide_viewport:
+                    o.hide_viewport = False
+                    unhid.append(o)
+            if unhid:
+                bpy.context.view_layer.update()
+        try:
+            gn_stats = collect_gn_instance_stats(need_gn_objs)
+            for o in need_gn_objs:
+                gi = gn_stats.get(o.name)
+                if gi is not None and gi["min"] is not None and gi["max"] is not None:
+                    pts.append(gi["min"].copy())
+                    pts.append(gi["max"].copy())
+                elif hasattr(o, "bound_box") and o.bound_box:
+                    mw = o.matrix_world
+                    for corner in o.bound_box:
+                        pts.append(mw @ Vector(corner))
+        finally:
+            if unhid:
+                for o in unhid:
+                    o.hide_viewport = True
+                bpy.context.view_layer.update()
+
     if not pts:
         zero = Vector((0.0, 0.0, 0.0))
         return {"min": zero, "max": zero, "center": zero, "size": zero, "radius": 0.5}
@@ -792,6 +929,7 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
     ]
     bounds = compute_bounds(objs, include_hidden=False)
     depsgraph = bpy.context.evaluated_depsgraph_get()
+    gn_inst_map = collect_gn_instance_stats(objs, depsgraph)
 
     total_verts = 0
     total_polys = 0
@@ -807,15 +945,21 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
 
     for o in objs:
         unique_data.add(o.data.as_pointer())
+        gi = gn_inst_map.get(o.name)
         ocen, osiz = None, None
-        if hasattr(o, "bound_box") and o.bound_box:
+        if gi is not None and gi["min"] is not None and gi["max"] is not None:
+            ocen = (gi["min"] + gi["max"]) * 0.5
+            osiz = gi["max"] - gi["min"]
+        elif hasattr(o, "bound_box") and o.bound_box:
             mw = o.matrix_world
             c_pts = [mw @ Vector(corner) for corner in o.bound_box]
             omin = Vector((min(p.x for p in c_pts), min(p.y for p in c_pts), min(p.z for p in c_pts)))
             omax = Vector((max(p.x for p in c_pts), max(p.y for p in c_pts), max(p.z for p in c_pts)))
             ocen = (omin + omax) * 0.5
             osiz = omax - omin
-        if not any(s.material is not None for s in getattr(o, "material_slots", [])):
+        has_slot_mat = any(s.material is not None for s in getattr(o, "material_slots", []))
+        has_gn_mat = bool(gi and gi.get("materials"))
+        if not has_slot_mat and not has_gn_mat:
             no_material.append(o.name)
         sx, sy, sz = abs(o.scale.x), abs(o.scale.y), abs(o.scale.z)
         if min(sx, sy, sz) < 1e-5 or any(s < 0 for s in o.scale):
@@ -830,11 +974,13 @@ def audit_scene_geometry(targets, ground_tol=0.005, max_poly_warn=120000):
             me = ev.to_mesh()
             nv = len(me.vertices) if me is not None else 0
             np_ = len(me.polygons) if me is not None else 0
-            total_verts += nv
-            total_polys += np_
-            if nv == 0 or np_ == 0:
+            gn_verts = gi["verts"] if (gi is not None and gi["polys"] > 0) else 0
+            gn_polys = gi["polys"] if (gi is not None and gi["polys"] > 0) else 0
+            total_verts += nv + gn_verts
+            total_polys += np_ + gn_polys
+            if (nv == 0 or np_ == 0) and gn_polys == 0:
                 empty_objs.append(o.name)
-            else:
+            elif nv > 0 and np_ > 0:
                 # Cek duplikat tumpang-tindih dengan sidik kovariansi silang ternormalisasi (anti false-positive X-brace +45° vs -45° di segala skala!)
                 if ocen is not None and osiz is not None and osiz.length > 1e-4:
                     mw = o.matrix_world
@@ -2410,10 +2556,11 @@ class DemoDirector:
                 ))
                 for sc0 in state["orig_scale"]
             ]
+            bpy.context.view_layer.update()
             state["orig_loc"] = [o.location.copy() for o in objs]
             state["pivots_world"] = [compute_bounds([o], include_hidden=True)["center"] for o in objs]
             state["pivots_local"] = [
-                ((o.parent.matrix_world @ o.matrix_parent_inverse).inverted_safe() @ pw) if o.parent is not None else pw.copy()
+                (ps.inverted_safe() @ pw) if (ps := _object_parent_space(o)) is not None else pw.copy()
                 for o, pw in zip(objs, state["pivots_world"])
             ]
             state["rot_m"] = [o.matrix_basis.to_quaternion().to_matrix() for o in objs]
@@ -2481,10 +2628,11 @@ class DemoDirector:
             state["objs"] = objs
             if not objs:
                 return
+            bpy.context.view_layer.update()
             state["dst"] = [o.location.copy() for o in objs]
             off_w = Vector(slide_offset)
             state["offs"] = [
-                ((o.parent.matrix_world @ o.matrix_parent_inverse).inverted_safe().to_3x3() @ off_w) if o.parent is not None else off_w.copy()
+                (ps.to_3x3().inverted_safe() @ off_w) if (ps := _object_parent_space(o)) is not None else off_w.copy()
                 for o in objs
             ]
             state["pulsed"] = [False] * len(objs)

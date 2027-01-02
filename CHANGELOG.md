@@ -2,6 +2,16 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.28.0] — 2027-01-02
+
+### Fixed & Hardened (3 Perbaikan Geometry Nodes Unrealized Instances, Universal Parent-Space `BONE`/`VERTEX`, & Pose Armature GLB)
+- **Dukungan Penuh `Geometry Nodes` Unrealized Instances (`Instance on Points` Tanpa `Realize Instances`) (`blender_demo_core.py` `v0.28.0`, `import_blend_to_demo.py`, `export_glb.py`, `render_hq.py`, `render_turntable.py`):**
+  - Menambahkan `core.collect_gn_instance_stats()` yang mengekstrak jumlah vert/poly, bounding box dunia (union dengan mesh langsung bila memakai `Join Geometry`), dan material asli `bpy.data.materials` (`m.original`, bebas COW dangling pointer) dari `depsgraph.object_instances` dengan biaya 0 ms pada scene tanpa modifier `NODES`.
+  - `compute_bounds()` (termasuk `include_hidden=True`), `audit_scene_geometry()`, `import_blend_to_demo.py`, `render_hq.py`, dan `render_turntable.py` kini otomatis menghitung & membingkai objek Geometry Nodes unrealized instances dengan tepat (tidak lagi terbaca `0×0×0` atau gagal palsu `Mesh kosong` / dibuang saat import).
+  - `export_glb.py` kini merealisasikan & menggabungkan seluruh unrealized GN instances (termasuk `Join Geometry` multi-material dengan remapping slot `[None, Mat]` & pembalikan normal skala negatif) secara *in-memory* aman di luar loop iterator depsgraph sehingga seluruh instance terekspor utuh ke `.glb`.
+- **Ruang Induk Universal untuk `parent_type == 'BONE'` / `'VERTEX'` (`blender_demo_core.py` `v0.28.0`):** menambahkan `_object_parent_space()` (`o.matrix_world @ o.matrix_basis.inverted()`) di `add_scale_reveal_phase()` dan `add_slide_assembly_phase()`, menghilangkan lompatan `2,50 m` & meleset arah `90°` pada aksesori/helm/senjata yang menempel ke tulang Armature berpose atau vertex mesh (`0,0000 m` drift/error).
+- **Preservasi Pose Statis Armature & Modifier Prop Tulang di Ekspor GLB (`export_glb.py`):** menyetel `export_rest_position_armature=False` agar karakter berpose statis tetap mempertahankan posenya di `.glb` (tidak kembali ke T-Pose / Rest Pose), serta turut membake modifier rigid (`Mirror`/`Bevel`/dll.) pada objek prop non-skinning yang di-parent ke tulang Armature.
+
 ## [0.27.0] — 2027-01-02
 
 ### Fixed & Hardened (7 Perbaikan Ekspor GLB Campuran Rig/GN, Kamera Quaternion, Kurva Parsial/Instanced, Freeze Turntable, Shear SURFACE/FONT & ZIP Path Kurung Siku)

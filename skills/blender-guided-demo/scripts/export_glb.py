@@ -11,6 +11,7 @@ Pemakaian:
 import os
 import sys
 
+import bmesh
 import bpy
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -150,20 +151,18 @@ def main():
     will_export_apply = (not has_armature and not has_shape_keys)
 
     # Jika export_apply=False (scene campuran rig/shape-key + objek rigid) atau ada Geometry Nodes (NODES),
-    # bake modifier in-memory khusus untuk MESH rigid tanpa shape-key agar Mirror/Array/Bevel/Boolean/GN tidak hilang!
+    # bake modifier in-memory khusus untuk MESH tanpa Armature modifier / Shape Key agar Mirror/Array/Bevel/Boolean/GN tidak hilang!
     baked_rigid_count = 0
     to_bake = []
     for o in selected_objs:
         if o.type != "MESH" or o.data is None:
             continue
-        is_o_rigged = (o.parent is not None and o.parent.type == "ARMATURE") or any(
-            m.type == "ARMATURE" for m in getattr(o, "modifiers", [])
-        )
+        has_arm_mod = any(m.type == "ARMATURE" for m in getattr(o, "modifiers", []))
         has_o_sk = (
             getattr(o.data, "shape_keys", None) is not None
             and len(o.data.shape_keys.key_blocks) > 1
         )
-        if is_o_rigged or has_o_sk:
+        if has_arm_mod or has_o_sk:
             continue
         active_mods = [
             m for m in getattr(o, "modifiers", [])
@@ -175,6 +174,117 @@ def main():
         if (not will_export_apply) or has_gn:
             to_bake.append(o)
 
+    def _realize_gn_instances_to_mesh(target_obj, dg, base_me=None):
+        """Realisasikan Geometry Nodes Instance-on-Points (termasuk Join Geometry mesh+instances) menjadi 1 Mesh lokal lengkap dengan material.
+
+        Seluruh mutasi bpy.data (new/remove mesh) dijalankan SETELAH loop dg.object_instances selesai agar iterator depsgraph C++ 100% aman!
+        """
+        combined_mats = []
+        mat_idx_map = {}
+
+        def _register_mats(mat_list):
+            remap = {}
+            for si, m in enumerate(mat_list):
+                if m is None:
+                    continue
+                # WAJIB pakai datablock asli di bpy.data.materials (bukan COW evaluated copy dari depsgraph!)
+                m_orig = getattr(m, "original", None) or m
+                m_main = bpy.data.materials.get(m_orig.name) or m_orig
+                key = m_main.as_pointer()
+                if key not in mat_idx_map:
+                    mat_idx_map[key] = len(combined_mats)
+                    combined_mats.append(m_main)
+                remap[si] = mat_idx_map[key]
+            return remap
+
+        parts = []
+        if base_me is not None and len(base_me.polygons) > 0:
+            base_slots = [s.material for s in getattr(target_obj, "material_slots", []) if s.link == "OBJECT"]
+            src_base_mats = [
+                (target_obj.material_slots[i].material if (i < len(target_obj.material_slots) and target_obj.material_slots[i].link == "OBJECT") else m)
+                for i, m in enumerate(getattr(base_me, "materials", []))
+            ] if base_slots else list(getattr(base_me, "materials", []))
+            base_remap = _register_mats(src_base_mats)
+            bm_base = bmesh.new()
+            bm_base.from_mesh(base_me)
+            if base_remap:
+                for f in bm_base.faces:
+                    if f.material_index in base_remap:
+                        f.material_index = base_remap[f.material_index]
+            parts.append(bm_base)
+
+        mw_inv = target_obj.matrix_world.inverted_safe()
+        inst_found = 0
+        for inst in dg.object_instances:
+            if not inst.is_instance or inst.parent is None:
+                continue
+            if getattr(inst.parent, "name", "") != target_obj.name:
+                continue
+            io = inst.object
+            if io is None or io.type not in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
+                continue
+            me_tmp = None
+            try:
+                if io.type == "MESH" and io.data is not None:
+                    src_me = io.data
+                else:
+                    me_tmp = io.to_mesh()
+                    src_me = me_tmp
+                if src_me is None or len(src_me.polygons) == 0:
+                    continue
+                slot_mats = [s.material for s in getattr(io, "material_slots", [])]
+                data_mats = list(getattr(src_me, "materials", []))
+                src_mats = slot_mats if any(m is not None for m in slot_mats) else data_mats
+                local_remap = _register_mats(src_mats)
+
+                bm_part = bmesh.new()
+                bm_part.from_mesh(src_me)
+                rel_mat = mw_inv @ inst.matrix_world
+                bmesh.ops.transform(bm_part, matrix=rel_mat, verts=bm_part.verts)
+                if rel_mat.determinant() < 0.0:
+                    bmesh.ops.reverse_faces(bm_part, faces=bm_part.faces)
+                if local_remap:
+                    for f in bm_part.faces:
+                        if f.material_index in local_remap:
+                            f.material_index = local_remap[f.material_index]
+                parts.append(bm_part)
+                inst_found += 1
+            except Exception:
+                pass
+            finally:
+                if me_tmp is not None:
+                    io.to_mesh_clear()
+
+        if inst_found == 0 or not parts:
+            for p_bm in parts:
+                p_bm.free()
+            return None
+
+        bm = bmesh.new()
+        me_part = bpy.data.meshes.new("__GN_PartTmp__")
+        try:
+            for m in combined_mats:
+                me_part.materials.append(m)
+            for p_bm in parts:
+                try:
+                    p_bm.to_mesh(me_part)
+                    bm.from_mesh(me_part)
+                finally:
+                    p_bm.free()
+        finally:
+            bpy.data.meshes.remove(me_part, do_unlink=True)
+
+        if len(bm.faces) == 0:
+            bm.free()
+            return None
+        out_me = bpy.data.meshes.new(target_obj.name + "_GNBaked")
+        for m in combined_mats:
+            out_me.materials.append(m)
+        bm.to_mesh(out_me)
+        bm.free()
+        out_me.update()
+        return out_me
+
     if to_bake:
         bpy.context.view_layer.update()
         depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -184,6 +294,15 @@ def main():
                 obj_slot_links = [(i, s.material) for i, s in enumerate(o.material_slots) if s.link == "OBJECT"]
                 ev = o.evaluated_get(depsgraph)
                 me = bpy.data.meshes.new_from_object(ev, preserve_all_data_layers=True, depsgraph=depsgraph)
+                has_gn_mod = any(m.type == "NODES" for m in getattr(o, "modifiers", []))
+                if has_gn_mod:
+                    gn_me = _realize_gn_instances_to_mesh(o, depsgraph, base_me=me)
+                    if gn_me is not None:
+                        if me is not None:
+                            bpy.data.meshes.remove(me, do_unlink=True)
+                        # Material sudah disematkan akurat ke gn_me; jangan timpa slot 0 jika GN multi-material
+                        baked_snapshots.append((o, gn_me, []))
+                        continue
                 if me is not None and len(me.polygons) > 0:
                     baked_snapshots.append((o, me, obj_slot_links))
                 elif me is not None:
@@ -203,7 +322,9 @@ def main():
                 pass
         bpy.context.view_layer.update()
 
-    # Gunakan parameter aman lintas Blender 4.x / 5.x (jangan apply modifier bila rig atau Shape Keys aktif agar morph/skin utuh!)
+    # Gunakan parameter aman lintas Blender 4.x / 5.x:
+    # - Jangan apply modifier global bila rig / Shape Keys aktif (rigid & GN sudah dibake per objek di atas!)
+    # - export_rest_position_armature=False agar karakter berpose statis mempertahankan posenya (tidak kembali T-pose!)
     op_props = set(bpy.ops.export_scene.gltf.get_rna_type().properties.keys())
     kwargs = {
         "filepath": out_glb,
@@ -212,6 +333,7 @@ def main():
         "export_yup": True,
         "export_apply": will_export_apply,
         "export_skins": has_armature,
+        "export_rest_position_armature": False,
         "export_morph": True,
         "export_materials": "EXPORT",
         "export_cameras": False,

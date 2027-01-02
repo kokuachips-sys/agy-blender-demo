@@ -158,21 +158,22 @@ def _ensure_camera_clip_and_floor(cam, res_x, res_y, front_axis="-Y", interior_m
     """Pastikan clip kamera, orientasi/framing 16:9 & 9:16 (mikro s/d gedung), & cyclorama Lantai_Studio selaras ukuran model."""
     model_col = bpy.data.collections.get("Model_Utama")
     pool = list(model_col.all_objects) if model_col is not None else list(bpy.context.scene.objects)
-    pts = []
-    for o in pool:
-        if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META") and not o.hide_render and not o.hide_viewport and o.bound_box:
-            if o.name.startswith("Lantai_Studio") or o.name.startswith("Cutter_") or bool(o.get("_demo_mod_support")):
-                continue
-            mw = o.matrix_world
-            for c in o.bound_box:
-                pts.append(mw @ Vector(c))
-    if not pts or cam.data is None:
+    vis_objs = [
+        o for o in pool
+        if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
+        and not o.hide_render
+        and not o.hide_viewport
+        and not o.name.startswith("Lantai_Studio")
+        and not o.name.startswith("Cutter_")
+        and not bool(o.get("_demo_mod_support"))
+    ]
+    if not vis_objs or cam.data is None:
         return
-    mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
-    mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
-    center = (mn + mx) * 0.5
-    size = mx - mn
-    r = max(0.002, size.length * 0.5)
+    b = core.compute_bounds(vis_objs, include_hidden=False)
+    if b["size"].length < 1e-6:
+        return
+    mn, center, size = b["min"], b["center"], b["size"]
+    r = max(0.002, float(b["radius"]))
     cam.data.clip_start = max(0.0002, min(0.05, r * 0.002))
     cam.data.clip_end = max(1500.0, r * 320.0)
 

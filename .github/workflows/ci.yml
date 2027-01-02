@@ -319,6 +319,12 @@ jobs:
                     assert.ok(ttSrc27.includes('bpy.data.shape_keys'), 'render_turntable.py must freeze animated Shape Keys');
                     assert.ok(impSrc23.includes('_demo_baked_font') && impSrc23.includes('__FontShearBaked__'), 'import_blend_to_demo.py must preserve sheared SURFACE/FONT');
                     assert.ok(mainSrc21.includes('System.IO.Compression.ZipFile') && !mainSrc21.includes('Compress-Archive') && mainSrc21.includes('cleanupStaleProjectArtifacts(targetDir, slug, \x27sample\x27)'), 'main.mjs must use .NET ZipFile and cross-mode cleanupStaleProjectArtifacts');
+                    // Regression tests (v0.28.0): unrealized GN instances, universal BONE/VERTEX parent space, & posed armature GLB export
+                    assert.ok(coreSrc24.includes('def collect_gn_instance_stats') && coreSrc24.includes('def _object_parent_space'), 'blender_demo_core.py missing v0.28.0 GN instance stats or universal parent space helper');
+                    assert.ok(impSrc23.includes('collect_gn_instance_stats'), 'import_blend_to_demo.py must support unrealized GN instances');
+                    assert.ok(glbSrc27.includes('_realize_gn_instances_to_mesh') && glbSrc27.includes('export_rest_position_armature') && glbSrc27.includes('m_orig = getattr(m, \x22original\x22'), 'export_glb.py missing v0.28.0 unrealized GN realization, COW material resolve, or posed armature export');
+                    const hqSrc28 = fs.readFileSync('skills/blender-guided-demo/scripts/render_hq.py', 'utf8');
+                    assert.ok(hqSrc28.includes('core.compute_bounds(') && ttSrc27.includes('core.compute_bounds('), 'render_hq.py & render_turntable.py must delegate visible bounds to core.compute_bounds()');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

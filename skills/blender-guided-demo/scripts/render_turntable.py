@@ -88,27 +88,22 @@ def _compute_visible_bounds():
     model_col = bpy.data.collections.get("Model_Utama")
     pool = list(model_col.all_objects) if model_col is not None else list(bpy.context.scene.objects)
 
-    bpy.context.view_layer.update()
-    pts = []
-    for o in pool:
-        if o.name in studio_names or o.name.startswith("Cutter_"):
-            continue
-        if o.type not in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
-            continue
-        if o.hide_viewport or o.hide_render:
-            continue
-        if hasattr(o, "bound_box") and o.bound_box:
-            mw = o.matrix_world
-            for c in o.bound_box:
-                pts.append(mw @ Vector(c))
-    if not pts:
+    vis_objs = [
+        o for o in pool
+        if o.name not in studio_names
+        and not o.name.startswith("Cutter_")
+        and not o.name.startswith("Lantai_Studio")
+        and not bool(o.get("_demo_mod_support"))
+        and o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
+        and not o.hide_viewport
+        and not o.hide_render
+    ]
+    if not vis_objs:
         return Vector((0.0, 0.0, 0.5)), Vector((1.0, 1.0, 1.0)), 1.0, 0.0
-    mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
-    mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
-    center = (mn + mx) * 0.5
-    size = mx - mn
-    radius = max(0.002, size.length * 0.5)
-    return center, size, radius, float(mn.z)
+    b = core.compute_bounds(vis_objs, include_hidden=False)
+    if b["size"].length < 1e-6:
+        return Vector((0.0, 0.0, 0.5)), Vector((1.0, 1.0, 1.0)), 1.0, 0.0
+    return b["center"], b["size"], max(0.002, float(b["radius"])), float(b["min"].z)
 
 
 def _freeze_scene_animations():

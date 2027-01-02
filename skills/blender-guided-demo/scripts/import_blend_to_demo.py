@@ -987,8 +987,9 @@ def _inspect_and_prepare_source_blend(cfg):
     if cfg["auto_split"]:
         kept_objs, split_mode = _try_auto_split_single_meshes(kept_objs, arm_names)
 
-    # Ukur bounding box, poligon terevaluasi (MESH/CURVE/SURFACE/FONT & Geometry Nodes!), & metadata setiap objek
+    # Ukur bounding box, poligon terevaluasi (MESH/CURVE/SURFACE/FONT & Geometry Nodes termasuk unrealized instances!), & metadata
     depsgraph = bpy.context.evaluated_depsgraph_get()
+    gn_inst_map = core.collect_gn_instance_stats(kept_objs, depsgraph)
     raw_records = []
     valid_kept_objs = []
     for obj in kept_objs:
@@ -996,6 +997,7 @@ def _inspect_and_prepare_source_blend(cfg):
             continue
         has_gn = any(m.type == "NODES" for m in getattr(obj, "modifiers", []))
         is_rigged = (obj.parent is not None and obj.parent.name in arm_names) or any(m.type == "ARMATURE" for m in getattr(obj, "modifiers", []))
+        gi = gn_inst_map.get(obj.name)
 
         ev = obj.evaluated_get(depsgraph)
         me = None
@@ -1008,12 +1010,27 @@ def _inspect_and_prepare_source_blend(cfg):
         finally:
             if me is not None:
                 ev.to_mesh_clear()
+        has_real_mesh = (nv > 0 and np_ > 0)
+        if gi is not None and gi["polys"] > 0:
+            nv += gi["verts"]
+            np_ += gi["polys"]
         if nv == 0 or np_ == 0:
             skipped_reasons.append(f"empty_geom:{obj.name}")
             continue
         valid_kept_objs.append(obj)
 
-        mn, mx, cen, sz = _object_world_bbox(obj)
+        if gi is not None and gi["min"] is not None and gi["max"] is not None:
+            if has_real_mesh:
+                mn_b, mx_b, _, _ = _object_world_bbox(obj)
+                mn = Vector((min(mn_b.x, gi["min"].x), min(mn_b.y, gi["min"].y), min(mn_b.z, gi["min"].z)))
+                mx = Vector((max(mx_b.x, gi["max"].x), max(mx_b.y, gi["max"].y), max(mx_b.z, gi["max"].z)))
+            else:
+                mn = gi["min"].copy()
+                mx = gi["max"].copy()
+            cen = (mn + mx) * 0.5
+            sz = mx - mn
+        else:
+            mn, mx, cen, sz = _object_world_bbox(obj)
         col_name = "Model"
         for c in obj.users_collection:
             if c != bpy.context.scene.collection and not _is_excluded_collection(c.name):
@@ -1023,6 +1040,8 @@ def _inspect_and_prepare_source_blend(cfg):
         mats = [s.material for s in getattr(obj, "material_slots", []) if s.material is not None]
         if not mats and getattr(obj, "data", None) is not None:
             mats = [m for m in getattr(obj.data, "materials", []) if m is not None]
+        if not mats and gi is not None and gi.get("materials"):
+            mats = list(gi["materials"])
         mat_names = [m.name for m in mats]
         low_nm = obj.name.lower()
         is_emissive = any(_material_is_emissive(m) for m in mats) or any(tok in low_nm for tok in _EMISSIVE_NAME_TOKENS)
