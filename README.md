@@ -54,15 +54,15 @@ Semua gambar berikut dihasilkan secara prosedural langsung di Blender 5.3 melalu
       <h3>Panel Blender Demo Studio</h3>
       <ul>
         <li>Jalan otomatis sebagai <strong>Sidecar Panel</strong> Antigravity <em>dan</em> server mandiri (<code>http://127.0.0.1:24280</code>) via shortcut Desktop / <a href="./Buka%20Pengaturan.bat">Buka Pengaturan.bat</a>.</li>
-        <li>Pilih preset <strong>Low / Medium / High / Ultra</strong> satu klik, slider kecepatan (<code>0.5×–3.0×</code>), GPU backend (<code>OpenGL</code>/<code>Vulkan</code>), bahasa HUD (<code>ID</code>/<code>EN</code>), serta <strong>9 sakelar fitur</strong>.</li>
-        <li><strong>Galeri Demo Lokal:</strong> <strong>+ Import Model 3D Universal (Cinematic Auto-Director)</strong> (<code>.blend</code>/<code>.glb</code>/<code>.gltf</code>/<code>.fbx</code>/<code>.obj</code>/<code>.stl</code> — otomatis multi-bab semantik, 1–5 Edit Mode hero, Modifier Ramp, Uji Mekanis roda/pintu/laci, PBR 6-tahap, Exploded-View 3D, Mesh Build, &amp; Studio 4-Lampu), <strong>Editor Bab Drag-and-Drop</strong>, <strong>+ Demo Contoh 1-Klik</strong>, <strong>Export ZIP Portabel</strong>, <strong>Update Thumbnail</strong>, <strong>Pemutar Video <code>Putar MP4</code></strong> (16:9 &amp; 9:16 Shorts), <strong>Render HQ</strong>, <strong>Export GLB/SRT</strong>, <strong>Backup/Restore Pengaturan JSON</strong>, <strong>Self-Update 1-Klik</strong>, &amp; <strong>Kalibrasi UI Global</strong>.</li>
+        <li>Pilih preset <strong>Low / Medium / High / Ultra</strong> satu klik, slider kecepatan (<code>0.5×–3.0×</code>), GPU backend (<code>OpenGL</code>/<code>Vulkan</code>), bahasa HUD (<code>ID</code>/<code>EN</code>), <strong>Gaya Studio Sinematik</strong> (<code>Auto</code>/<code>Clean</code>/<code>Moody</code>/<code>Blueprint</code>), serta <strong>13 sakelar fitur</strong>.</li>
+        <li><strong>Galeri Demo Lokal:</strong> <strong>+ Import Model 3D Universal (Cinematic Auto-Director)</strong> (<code>.blend</code>/<code>.glb</code>/<code>.gltf</code>/<code>.fbx</code>/<code>.obj</code>/<code>.stl</code> — otomatis multi-bab semantik, 1–5 Edit Mode hero, Modifier Ramp, Uji Mekanis roda/pintu/laci, PBR 6-tahap, <strong>Sym-Explode Kiri/Kanan</strong>, Mesh Build, <strong>360° Curved Infinity Cyclorama</strong>, <strong>Final Beauty Close-Up Montage</strong>, &amp; <strong>Hero Crane Orbit</strong>), <strong>Editor Bab Drag-and-Drop</strong>, <strong>+ Demo Contoh 1-Klik</strong>, <strong>Export ZIP Portabel</strong>, <strong>Update Thumbnail</strong>, <strong>Cinematic Product Reel &amp; Turntable MP4</strong> (16:9 &amp; 9:16 Shorts dengan DOF &amp; 4-beat Crane), <strong>Render HQ</strong>, <strong>Export GLB/SRT</strong>, <strong>Backup/Restore Pengaturan JSON</strong>, <strong>Self-Update 1-Klik</strong>, &amp; <strong>Kalibrasi UI Global</strong>.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>Core Engine v0.30.1 &amp; PBR v0.5.1</h3>
+      <h3>Core Engine v0.31.0 &amp; PBR v0.5.1</h3>
       <ul>
-        <li>Proyeksi kursor 3D &amp; tombol UI sadar <strong>Per-Monitor DPI v2</strong> dengan <strong>kalibrasi 3 lapis</strong>, <strong>i18n HUD (ID/EN)</strong>, generator subtitle <strong>.SRT &amp; YouTube Chapters</strong>, rotasi <code>QUATERNION</code>, serta NumPy calibration &amp; O(N) audit.</li>
-        <li>Animasi lengkap: Scale Reveal (<code>click_each</code>), Slide Assembly, Mesh Build per-face, Tube/Curve, Modifier Ramp, Boolean Multi-Cutter, <strong>Real Edit Mode</strong>, Uji Mekanis, Wireframe, PBR Bertahap, Studio 4-Lampu, &amp; Orbit 360°.</li>
+        <li>Proyeksi kursor 3D &amp; tombol UI sadar <strong>Per-Monitor DPI v2</strong> dengan <strong>kalibrasi 3 lapis</strong>, <strong>i18n HUD (ID/EN)</strong>, <strong>Kartu Judul Bab Sinematik</strong>, <strong>Pin Callout 3D + Leader Line</strong>, generator subtitle <strong>.SRT &amp; YouTube Chapters</strong>, rotasi <code>QUATERNION</code>, serta NumPy calibration &amp; O(N) audit.</li>
+        <li>Animasi sinematik lengkap: <strong>Living Camera Micro-Drift</strong>, <strong>Hero Crane Orbit + Dolly</strong>, <strong>360° Curved Infinity Cyclorama + Light Dimmer Fade-In</strong>, <strong>AgX Studio Moods</strong> (<code>Clean</code>/<code>Moody</code>/<code>Blueprint</code>), Scale Reveal (<code>click_each</code>), Slide Assembly &amp; <strong>Sym-Explode</strong>, Mesh Build per-face, Tube/Curve, Modifier Ramp, Boolean Multi-Cutter, <strong>Real Edit Mode</strong>, Uji Mekanis, Wireframe, &amp; PBR Bertahap.</li>
         <li>Library PBR <code>v0.5.1</code>: kayu, logam (termasuk <code>brushed_aluminum</code> &amp; <code>brushed_steel</code>), <strong>serat karbon twill</strong> (<code>make_carbon_fiber</code>), cat mobil clearcoat + orange-peel + <code>metallic_flakes</code>, kaca EEVEE 5.x, karet, plastik grain, kain, kulit, beton, keramik, &amp; emisi.</li>
       </ul>
     </td>
@@ -91,7 +91,7 @@ flowchart LR
     R --> CFG
     R --> GEN["Generasi model_geometry.py & model_demo.py"]
     GEN --> QA["Headless-First QA (run_headless_check.py + Contact Sheet)"]
-    QA -->|AUDIT PASS| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.30.1)"]
+    QA -->|AUDIT PASS| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.31.0)"]
     OUT --> BL["Blender 4.x / 5.x + Win32 Cursor & HUD + .blend"]
 ```
 
@@ -212,10 +212,10 @@ agy-blender-demo/
 │       └── ui.html                          # Antarmuka host-native Blender Demo Studio
 └── skills/
     └── blender-guided-demo/
-        ├── SKILL.md                         # Panduan workflow engine v0.30.1
+        ├── SKILL.md                         # Panduan workflow engine v0.31.0
         ├── references/blender5-notes.md
         ├── scripts/
-        │   ├── blender_demo_core.py         # Core engine v0.30.1 (live timer HUD, i18n, SRT)
+        │   ├── blender_demo_core.py         # Core engine v0.31.0 (Cinema Grade, HUD, i18n, SRT)
         │   ├── blender_demo_materials.py    # Library PBR v0.5.1 (Carbon, Brushed, Flakes)
         │   ├── Jalankan Demo.bat            # Launcher portabel tiap proyek demo
         │   ├── run_headless_check.py        # Runner QA headless + generator --export-srt
@@ -223,7 +223,7 @@ agy-blender-demo/
         │   ├── export_glb.py                # Exporter glTF 2.0 (.glb) headless (cutaway + rig safe)
         │   ├── render_hq.py                 # Renderer Cycles HQ Auto-GPU/CPU denoised headless
         │   ├── render_sheet.py              # Re-renderer cepat contact_sheet.png 4 sudut headless
-        │   └── render_turntable.py          # Renderer video Turntable 360° MP4 (16:9 & 9:16)
+        │   └── render_turntable.py          # Renderer video Turntable & Cinematic Product Reel MP4 (16:9 & 9:16)
         └── templates/
             ├── model_geometry_template.py
             ├── model_demo_template.py

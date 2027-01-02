@@ -775,11 +775,11 @@
       <div>
         <div class="brand-title">
           <span>Blender Demo Studio</span>
-          <span class="pill pill-primary" id="pluginVersion">v0.30.1</span>
+          <span class="pill pill-primary" id="pluginVersion">v0.31.0</span>
           <a class="pill" id="updateBadge" href="https://github.com/kokuachips-sys/agy-blender-demo/releases" target="_blank" rel="noopener" style="text-decoration:none;display:none;"></a>
           <button class="btn btn-primary btn-sm" id="btnApplyUpdate" type="button" style="display:none;">Update Sekarang</button>
         </div>
-        <div class="brand-sub">Pengaturan Preset, Engine <span id="pluginVersionSub">v0.30.1</span> &amp; Galeri Demo 3D Portabel</div>
+        <div class="brand-sub">Pengaturan Preset, Engine <span id="pluginVersionSub">v0.31.0</span> &amp; Galeri Demo 3D Portabel</div>
       </div>
     </div>
     <div class="topbar-right">
@@ -815,7 +815,7 @@
       <div class="section-head">
         <div>
           <h2 class="section-title">Pemutaran &amp; Lingkungan</h2>
-          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> <span id="pluginVersionCoreDesc">v0.30.1</span> tanpa ubah skrip.</p>
+          <p class="section-desc">Kecepatan &amp; bahasa HUD otomatis dipakai langsung oleh <code>blender_demo_core.py</code> <span id="pluginVersionCoreDesc">v0.31.0</span> tanpa ubah skrip.</p>
         </div>
       </div>
       <div class="form-grid">
@@ -850,6 +850,17 @@
             <button type="button" class="seg-btn" data-lang="id">Bahasa Indonesia</button>
             <button type="button" class="seg-btn" data-lang="en">English</button>
           </div>
+        </div>
+
+        <div class="field field-full">
+          <div class="field-label"><span>Gaya Sinematik Studio (Cinema Style)</span></div>
+          <div class="segmented" id="cinemaSegment">
+            <button type="button" class="seg-btn" data-cinema="auto">Otomatis (Adaptif)</button>
+            <button type="button" class="seg-btn" data-cinema="clean">Clean Daylight</button>
+            <button type="button" class="seg-btn" data-cinema="moody">Showroom Moody</button>
+            <button type="button" class="seg-btn" data-cinema="blueprint">Blueprint Tech</button>
+          </div>
+          <div class="field-hint">Otomatis memilih Showroom Moody gelap untuk model berlampu/emisi dan Clean Daylight untuk furnitur/produk.</div>
         </div>
 
         <div class="field">
@@ -997,9 +1008,11 @@
           </label>
           <label style="display:inline-flex;align-items:center;gap:4px;">MP4:
             <select class="text-input" id="ttPresetSel" style="padding:4px 8px;font-size:11.5px;width:auto;">
-              <option value="1280x720|72|24|16" selected>16:9 HD (72f · 24fps)</option>
-              <option value="720x1280|72|24|16">9:16 Shorts/TikTok (72f)</option>
-              <option value="1920x1080|96|30|16">16:9 1080p (96f · 30fps)</option>
+              <option value="1280x720|72|24|16|turntable" selected>Turntable 16:9 HD (72f)</option>
+              <option value="720x1280|72|24|16|turntable">Turntable 9:16 Shorts (72f)</option>
+              <option value="1280x720|96|24|16|cinematic">Cinematic Reel 16:9 HD (96f)</option>
+              <option value="720x1280|96|24|16|cinematic">Cinematic Reel 9:16 Shorts (96f)</option>
+              <option value="1920x1080|120|30|16|cinematic">Cinematic Reel 1080p 30fps (120f)</option>
             </select>
           </label>
         </div>
@@ -1162,8 +1175,12 @@
     { key: 'wireframe_inspect', title: 'Inspeksi Wireframe', sub: 'Tampilkan sejenak topologi mesh bersih di viewport' },
     { key: 'mechanical_test', title: 'Uji Gerak Mekanis', sub: 'Animasi tes belok roda, buka pintu, atau engsel' },
     { key: 'staged_materials', title: 'Cat PBR Bertahap', sub: 'Terapkan material per kelompok sambil klik tab Material' },
-    { key: 'staged_studio_lights', title: 'Studio 3-Lampu Bertahap', sub: 'Bangun lantai → lampu Key → Fill → Rim langkah demi langkah' },
+    { key: 'staged_studio_lights', title: 'Studio 3-Lampu Bertahap', sub: 'Bangun cyclorama → dimmer Key → Fill → Rim langkah demi langkah' },
     { key: 'click_each_ripples', title: 'Klik Ripple Per-Part', sub: 'Kursor menghampiri & klik tiap komponen satu per satu' },
+    { key: 'curved_cyclorama', title: 'Infinity Cyclorama 360°', sub: 'Latar studio melengkung mulus tanpa garis horizon + AgX kontras' },
+    { key: 'living_camera', title: 'Living Camera & Hero Crane', sub: 'Kamera melayang halus saat rakit + beauty close-up & crane 360°' },
+    { key: 'chapter_cards', title: 'Kartu Judul Bab Sinematik', sub: 'Banner animasi judul bab elegan tiap perpindahan tahapan' },
+    { key: 'part_callouts', title: 'Label Pin 3D Mengambang', sub: 'Garis leader + nama komponen menempel presisi di objek 3D' },
     { key: 'show_hud', title: 'HUD Info Bar', sub: 'Tampilkan bar langkah, bab & progres di atas viewport' },
     { key: 'show_screencast', title: 'Widget Screencast Keys', sub: 'Tampilkan ikon tombol mouse & shortcut di kiri bawah' },
     { key: 'headless_first', title: 'Headless-First Aman', sub: 'Audit & render diam-diam di background tanpa ganggu kerja' },
@@ -1264,7 +1281,7 @@
   function renderTopbar() {
     const ov = state.overview;
     if (!ov) return;
-    const verText = 'v' + (ov.plugin?.version || '0.30.1');
+    const verText = 'v' + (ov.plugin?.version || '0.31.0');
     document.getElementById('pluginVersion').textContent = verText;
     const verSub = document.getElementById('pluginVersionSub');
     if (verSub) verSub.textContent = verText;
@@ -1354,6 +1371,9 @@
     });
     document.querySelectorAll('#langSegment .seg-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.lang === d.language);
+    });
+    document.querySelectorAll('#cinemaSegment .seg-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.cinema === (d.cinema_style || 'auto'));
     });
     document.getElementById('outputDirInput').value = d.output_dir || '';
     document.getElementById('blenderExeInput').value = d.blender_exe || '';
@@ -1550,7 +1570,7 @@
       if (p.inferred_tier) tags.push(`<span class="pill pill-accent">${escapeHtml(p.inferred_tier.toUpperCase())}</span>`);
       if (p.core_version) {
         tags.push(p.core_outdated
-          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.30.1')}">core v${escapeHtml(p.core_version)} (lama)</span>`
+          ? `<span class="pill pill-warn" title="Klik Update Engine untuk upgrade ke v${escapeHtml(state.overview?.plugin?.version || '0.31.0')}">core v${escapeHtml(p.core_version)} (lama)</span>`
           : `<span class="pill">core v${escapeHtml(p.core_version)}</span>`);
       }
       if (p.blend_size_mb != null) tags.push(`<span class="pill">${p.blend_size_mb} MB .blend</span>`);
@@ -1849,10 +1869,11 @@
       btn.addEventListener('click', async () => {
         const slug = btn.dataset.turntable;
         if (state.turntableSlugs.has(slug)) return;
-        const [ttResStr, ttFramesStr, ttFpsStr, ttSampStr] = (document.getElementById('ttPresetSel')?.value || '1280x720|72|24|16').split('|');
+        const [ttResStr, ttFramesStr, ttFpsStr, ttSampStr, ttModeStr] = (document.getElementById('ttPresetSel')?.value || '1280x720|72|24|16|turntable').split('|');
+        const ttMode = ttModeStr === 'cinematic' ? 'cinematic' : 'turntable';
         state.turntableSlugs.add(slug);
         renderProjects();
-        showToast(`Merender Turntable 360° MP4 (${ttResStr}) untuk "${slug}" di background…`);
+        showToast(`Merender ${ttMode === 'cinematic' ? 'Cinematic Reel' : 'Turntable 360°'} MP4 (${ttResStr}) untuk "${slug}" di background…`);
         try {
           if (state.dirty) await saveDraft(false);
           const res = await api('/api/projects/render-turntable', 'POST', {
@@ -1861,6 +1882,7 @@
             fps: Number(ttFpsStr) || 24,
             res: ttResStr || '1280x720',
             samples: Number(ttSampStr) || 16,
+            mode: ttMode,
           });
           state.turntableResults.set(slug, res);
           if (Array.isArray(res.projects)) {
@@ -2116,6 +2138,14 @@
     });
   });
 
+  document.querySelectorAll('#cinemaSegment .seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.draft.cinema_style = btn.dataset.cinema;
+      setDirty(true);
+      renderControls();
+    });
+  });
+
   document.getElementById('outputDirInput').addEventListener('input', (e) => {
     state.draft.output_dir = e.target.value;
     setDirty(true);
@@ -2355,7 +2385,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.30.1'}.json`;
+      a.download = `agy-blender-demo-config-v${res.bundle.plugin_version || '0.31.0'}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();

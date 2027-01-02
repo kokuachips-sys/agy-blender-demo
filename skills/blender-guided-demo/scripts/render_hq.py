@@ -114,13 +114,13 @@ def _configure_cycles(scene, samples, device_pref):
         cy.transmission_bounces = 6
         cy.transparent_max_bounces = 8
 
-    # AgX color management jika tersedia di Blender 4.x / 5.x
-    try:
-        vt_items = [it.identifier for it in scene.view_settings.bl_rna.properties["view_transform"].enum_items]
-        if "AgX" in vt_items:
-            scene.view_settings.view_transform = "AgX"
-    except Exception:
-        pass
+    # AgX color management jika tersedia di Blender 4.x / 5.x (hindari bl_rna.enum_items karena dynamic OCIO enum!)
+    for pref_vt in ("AgX", "Filmic"):
+        try:
+            scene.view_settings.view_transform = pref_vt
+            break
+        except Exception:
+            pass
     return "CYCLES", dev_label
 
 

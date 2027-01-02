@@ -6,6 +6,7 @@
   "output_dir": "",
   "blender_exe": "",
   "language": "id",
+  "cinema_style": "auto",
   "features": {
     "edit_mode": true,
     "wireframe_inspect": true,
@@ -13,6 +14,10 @@
     "staged_materials": true,
     "staged_studio_lights": true,
     "click_each_ripples": true,
+    "curved_cyclorama": true,
+    "living_camera": true,
+    "chapter_cards": true,
+    "part_callouts": true,
     "show_hud": true,
     "show_screencast": true,
     "headless_first": true

@@ -2,7 +2,7 @@
 import_blend_to_demo.py — Konverter universal file .blend buatan sendiri menjadi proyek demo
 terpandu agy-blender-demo 100% portabel (berjalan penuh di background --background tanpa GUI!).
 
-Versi 0.12.1 — Universal Cinematic Auto-Director & Hardening v18 (v0.30.1):
+Versi 0.13.0 — Universal Cinematic Auto-Director & Cinema Grade Edition (v0.31.0):
   1. Auto-Pack Tekstur Eksternal & Localize Library: cegah model berubah pink magenta saat portabel.
   2. Preservasi Parent EMPTY & ARMATURE: bake transform Empty GLB/FBX & pertahankan pose karakter rigged.
   3. Single Joined Mesh Auto-Split / Face-by-Face Mesh Build: pecah bagian loose/material atau pakai DemoBuild.
@@ -2035,19 +2035,14 @@ def _inspect_and_prepare_source_blend(cfg):
 
     studio_tmp = core.ensure_collection("__ImportStudio__")
     has_rich_emissive = emissive_count >= 5
-    floor_col = (0.14, 0.155, 0.185, 1.0) if has_rich_emissive else (0.28, 0.30, 0.34, 1.0)
-    floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio", color=floor_col, roughness=0.52 if has_rich_emissive else 0.64, overwrite=True)
-    floor_obj, _, studio_b = core.setup_auto_studio(preview_col, studio_tmp, mat_floor=floor_mat, front_axis=front_axis)
+    eff_mood = core.resolve_studio_mood(has_rich_emissive=has_rich_emissive)
+    floor_col = (0.068, 0.075, 0.092, 1.0) if eff_mood == "moody" else ((0.085, 0.115, 0.165, 1.0) if eff_mood == "blueprint" else (0.28, 0.30, 0.34, 1.0))
+    floor_rough = 0.41 if eff_mood == "moody" else (0.48 if eff_mood == "blueprint" else 0.62)
+    floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio", color=floor_col, roughness=floor_rough, overwrite=True)
+    floor_obj, _, studio_b = core.setup_auto_studio(preview_col, studio_tmp, mat_floor=floor_mat, front_axis=front_axis, mood=eff_mood)
     if interior_mode and floor_obj is not None:
         base_fz = 0.0 if abs(studio_b["min"].z) <= 0.02 else float(studio_b["min"].z)
         floor_obj.location.z = base_fz - 0.025  # hindari z-fighting dengan lantai ruangan interior
-
-    if has_rich_emissive and bpy.context.scene.world:
-        nt = core.ensure_nodes(bpy.context.scene.world)
-        bg = core.find_node_by_type(nt, "Background", "BACKGROUND")
-        if bg:
-            bg.inputs["Color"].default_value = (0.09, 0.10, 0.13, 1.0)
-            bg.inputs["Strength"].default_value = 0.60
 
     sheet_path = os.path.join(out_dir, "renders", "contact_sheet.png")
     core.render_4angle_contact_sheet(
@@ -2220,12 +2215,10 @@ class ImportedBlendDemoDirector(core.DemoDirector):
 
         self.clay_mat = matlib.make_plastic("__Demo_Clay__", color=(0.70, 0.72, 0.76, 1.0), roughness=0.55)
         self.default_mat = matlib.make_plastic("Mat_Import_Default", color=(0.74, 0.76, 0.80, 1.0), roughness=0.42)
-        has_em = bool(PLAN.get("has_rich_emissive"))
-        self.floor_mat = matlib.make_studio_floor(
-            "Mat_Lantai_Studio",
-            color=(0.14, 0.155, 0.185, 1.0) if has_em else (0.28, 0.30, 0.34, 1.0),
-            roughness=0.52 if has_em else 0.64,
-        )
+        self.studio_mood = core.resolve_studio_mood(self.cinema_style, has_rich_emissive=bool(PLAN.get("has_rich_emissive")))
+        fl_col = (0.068, 0.075, 0.092, 1.0) if self.studio_mood == "moody" else ((0.085, 0.115, 0.165, 1.0) if self.studio_mood == "blueprint" else (0.28, 0.30, 0.34, 1.0))
+        fl_rough = 0.41 if self.studio_mood == "moody" else (0.48 if self.studio_mood == "blueprint" else 0.62)
+        self.floor_mat = matlib.make_studio_floor("Mat_Lantai_Studio", color=fl_col, roughness=fl_rough)
 
         # Simpan slot material per objek (mendukung multi-material & OBJECT/DATA link tanpa merusak material_index!)
         for obj in loaded_models:
@@ -2463,26 +2456,25 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                     if pick == "mixed":
                         pick = "slide" if ((step + g_idx) % 2 == 0) else "scale"
                     if pick == "slide":
-                        # Exploded-View 3D cerdas: part kiri/kanan/depan/belakang meluncur dari sisi aslinya (cegah pasangan simetris bertabrakan!)
+                        # True Symmetrical Exploded-View 3D: part kiri masuk dari -X & kanan masuk dari +X bersamaan!
                         nxs = [obj_hints[n].get("nx", 0.0) for n in names if n in obj_hints]
                         is_sym_lr = (len(nxs) >= 2 and min(nxs) < -0.35 and max(nxs) > 0.35)
+                        per_offs = {n: tuple(obj_hints[n]["slide"]) for n in names if n in obj_hints and obj_hints[n].get("slide")}
                         lead_h = obj_hints.get(names[0], {})
-                        if is_sym_lr or not lead_h.get("slide"):
-                            s_off = (0.0, 0.0, slide_h)
-                            s_axis = "Z"
-                        else:
-                            s_off = tuple(lead_h["slide"])
-                            s_axis = str(lead_h.get("slide_axis", "Z"))
+                        s_off = tuple(lead_h["slide"]) if lead_h.get("slide") else (0.0, 0.0, slide_h)
+                        s_axis = "X" if is_sym_lr else str(lead_h.get("slide_axis", "Z"))
+                        sc_lbl = "G+X ↔ Sym-Explode" if is_sym_lr else f"G+{s_axis} → Snap"
                         self.add_slide_assembly_phase(
                             _get_group,
                             step,
                             desc,
-                            shortcut=f"G+{s_axis} → Snap",
+                            shortcut=sc_lbl,
                             slide_offset=s_off,
                             keys=("G", s_axis),
                             stagger=0.14 if len(names) > 1 else 0.0,
                             click_each=use_click_each and len(names) > 1,
                             dur=1.50,
+                            per_obj_offsets=per_offs if per_offs else None,
                         )
                     else:
                         self.add_scale_reveal_phase(
@@ -2621,12 +2613,8 @@ class ImportedBlendDemoDirector(core.DemoDirector):
         self.add_phase(0.05, lambda: core.set_subsurf_preview_mode(self.col, preview=False), scale_by_speed=False)
 
         def _post_studio_tune():
-            if PLAN.get("has_rich_emissive") and bpy.context.scene.world:
-                nt = core.ensure_nodes(bpy.context.scene.world)
-                bg = core.find_node_by_type(nt, "Background", "BACKGROUND")
-                if bg:
-                    bg.inputs["Color"].default_value = (0.09, 0.10, 0.13, 1.0)
-                    bg.inputs["Strength"].default_value = 0.60
+            eff_m = getattr(self, "studio_mood", None) or core.resolve_studio_mood(self.cinema_style, has_rich_emissive=bool(PLAN.get("has_rich_emissive")))
+            core.apply_studio_mood(bpy.context.scene, mood=eff_m, floor_obj=bpy.data.objects.get("Lantai_Studio"))
             if PLAN.get("interior_mode"):
                 # Nyalakan lampu interior asli, turunkan Lantai_Studio sedikit, & buka cutaway plafon agar isi ruangan jelas!
                 for lt in self.interior_lights:
@@ -2643,13 +2631,14 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                     base_fz = 0.0 if abs(fl_b["min"].z) <= 0.02 else float(fl_b["min"].z)
                     fl.location.z = base_fz - 0.025
 
-        # Studio 4-Langkah Bertahap (High/Ultra: Lantai -> Key -> Fill -> Rim -> Rendered) atau 1-Tahap (Low/Medium)
+        # Studio 4-Langkah Bertahap (High/Ultra: Cyclorama -> Dimmer Key -> Fill -> Rim -> Rendered) atau 1-Tahap (Low/Medium)
+        eff_mood_plan = core.resolve_studio_mood(self.cinema_style, has_rich_emissive=bool(PLAN.get("has_rich_emissive")))
         if PLAN.get("staged_studio"):
             stage_specs = [
-                ("floor", "Pasang lantai cyclorama Studio" if not is_en else "Add Studio cyclorama floor", "Shift+A → Floor"),
-                ("key", "Pasang Lampu Key utama Studio" if not is_en else "Add Studio Key Light", "Shift+A → Key Light"),
-                ("fill", "Pasang Lampu Fill pelembut bayangan" if not is_en else "Add Studio Fill Light", "Shift+A → Fill Light"),
-                ("rim", "Pasang Lampu Rim aksen siluet" if not is_en else "Add Studio Rim Light", "Shift+A → Rim Light"),
+                ("floor", "Pasang Infinity Cyclorama 360° Studio" if not is_en else "Add 360° Infinity Cyclorama Studio", "Shift+A → Cyclorama"),
+                ("key", "Nyalakan Lampu Key utama (Dimmer Fade-In)" if not is_en else "Fade-in Studio Key Light", "Shift+A → Key Light"),
+                ("fill", "Nyalakan Lampu Fill pelembut bayangan" if not is_en else "Fade-in Studio Fill Light", "Shift+A → Fill Light"),
+                ("rim", "Nyalakan Lampu Rim aksen siluet" if not is_en else "Fade-in Studio Rim Light", "Shift+A → Rim Light"),
             ]
             for stg_key, stg_desc, stg_sc in stage_specs:
                 self.add_studio_stage_phase(
@@ -2661,8 +2650,9 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                     mat_floor_fn=(lambda: self.floor_mat) if stg_key == "floor" else None,
                     dur=1.45,
                     shortcut=stg_sc,
+                    mood=eff_mood_plan,
                 )
-                if stg_key == "floor" and (PLAN.get("interior_mode") or PLAN.get("has_rich_emissive")):
+                if stg_key == "floor" and (PLAN.get("interior_mode") or eff_mood_plan != "clean"):
                     self.add_phase(0.02, _post_studio_tune, scale_by_speed=False)
                 step += 1
 
@@ -2673,14 +2663,25 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             self.studio_col,
             lambda: self.floor_mat,
             dur=2.2,
+            mood=eff_mood_plan,
         )
 
         self.add_phase(0.05, _post_studio_tune, scale_by_speed=False)
         step += 1
 
+        # Final Beauty Close-Up Montage (High/Ultra + Living Camera): 2 shot close-up dramatis sebelum 360° Hero Crane Orbit!
+        if self.living_camera and PLAN.get("preset") in ("high", "ultra"):
+            b_dist1 = hero_dist * (0.80 if interior_mode else 0.64)
+            b_dist2 = hero_dist * (0.84 if interior_mode else 0.72)
+            b_pitch1 = min(82.0, hero_pitch + (3.0 if interior_mode else 9.0))
+            b_pitch2 = min(80.0, hero_pitch + (2.0 if interior_mode else 5.0))
+            self.add_camera_glide(target=center, yaw=front_yaw - 14.0, pitch=b_pitch1, dist=b_dist1, dur=1.40)
+            self.add_camera_glide(target=center, yaw=front_yaw + 68.0, pitch=b_pitch2, dist=b_dist2, dur=1.45)
+            self.add_camera_glide(target=center, yaw=front_yaw, pitch=hero_pitch, dist=hero_dist, dur=0.85)
+
         self.add_orbit_phase(
             step,
-            f"360° Showcase: {PLAN.get('title', '3D Model')}" if is_en else f"Showcase 360°: {PLAN.get('title', 'Model 3D')}",
+            f"360° Hero Crane Showcase: {PLAN.get('title', '3D Model')}" if is_en else f"Showcase 360° Hero Crane: {PLAN.get('title', 'Model 3D')}",
             target=center,
             yaw0=front_yaw,
             yaw1=front_yaw + 360.0,
@@ -2688,8 +2689,10 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             pitch1=hero_pitch,
             dist0=hero_dist,
             dist1=hero_dist,
-            dur=5.0,
-            shortcut="Showcase 360°",
+            dur=5.2,
+            shortcut="Showcase 360° Crane",
+            crane_pitch_wave=(0.0 if interior_mode else (10.0 if self.living_camera else 0.0)),
+            dolly_zoom_ratio=(0.93 if self.living_camera else 1.0),
         )
 
         slug = os.path.basename(os.path.normpath(SCRIPT_DIR))

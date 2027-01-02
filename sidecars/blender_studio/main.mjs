@@ -63,6 +63,7 @@ const FALLBACK_DEFAULT_SETTINGS = {
   output_dir: '',
   blender_exe: '',
   language: 'id',
+  cinema_style: 'auto',
   features: {
     edit_mode: true,
     wireframe_inspect: true,
@@ -70,6 +71,10 @@ const FALLBACK_DEFAULT_SETTINGS = {
     staged_materials: true,
     staged_studio_lights: true,
     click_each_ripples: true,
+    curved_cyclorama: true,
+    living_camera: true,
+    chapter_cards: true,
+    part_callouts: true,
     show_hud: true,
     show_screencast: true,
     headless_first: true,
@@ -172,7 +177,7 @@ function readJsonSafe(filePath, fallback) {
   }
 }
 
-const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.30.1' });
+const PLUGIN_META = readJsonSafe(PLUGIN_JSON_PATH, { name: 'agy-blender-demo', version: '0.31.0' });
 const DEFAULT_SETTINGS = sanitizeSettings(readJsonSafe(DEFAULT_SETTINGS_PATH, FALLBACK_DEFAULT_SETTINGS), FALLBACK_DEFAULT_SETTINGS);
 
 function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
@@ -196,6 +201,10 @@ function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
     ? src.language.toLowerCase()
     : base.language;
 
+  const cinemaStyle = typeof src.cinema_style === 'string' && ['auto', 'clean', 'moody', 'blueprint'].includes(src.cinema_style.toLowerCase())
+    ? src.cinema_style.toLowerCase()
+    : (base.cinema_style || 'auto');
+
   const outputDir = typeof src.output_dir === 'string' ? src.output_dir.trim().slice(0, 400) : String(base.output_dir || '');
   const blenderExe = typeof src.blender_exe === 'string' ? src.blender_exe.trim().slice(0, 400) : String(base.blender_exe || '');
 
@@ -218,6 +227,7 @@ function sanitizeSettings(input, base = DEFAULT_SETTINGS) {
     output_dir: outputDir,
     blender_exe: blenderExe,
     language,
+    cinema_style: cinemaStyle,
     features,
   };
 }
@@ -701,7 +711,7 @@ function scanProjects(outputDir) {
         sourceFormat = 'blend';
       }
     }
-    const currentPluginVer = String(PLUGIN_META.version || '0.30.1');
+    const currentPluginVer = String(PLUGIN_META.version || '0.31.0');
     const coreOutdated = Boolean(coreVersion && compareSemver(currentPluginVer, coreVersion) > 0);
 
     // Infer tier badge from step count
@@ -762,7 +772,7 @@ function buildOverview(forceBlenderRefresh = false) {
     plugin: {
       name: PLUGIN_META.name || 'agy-blender-demo',
       displayName: PLUGIN_META.displayName || 'Blender Guided Demo Studio',
-      version: PLUGIN_META.version || '0.30.1',
+      version: PLUGIN_META.version || '0.31.0',
     },
     settings_path: USER_SETTINGS_PATH,
     default_output_dir: DEFAULT_OUTPUT_DIR,
@@ -1154,7 +1164,7 @@ const GITHUB_REPO_SLUG = 'kokuachips-sys/agy-blender-demo';
 let updateCache = { checkedAt: 0, data: null };
 
 async function handleUpdateCheck(force = false) {
-  const currentVersion = String(PLUGIN_META.version || '0.30.1').replace(/^v/i, '');
+  const currentVersion = String(PLUGIN_META.version || '0.31.0').replace(/^v/i, '');
   const now = Date.now();
   if (!force && updateCache.data && (now - updateCache.checkedAt) < 10 * 60 * 1000) {
     return { status: 200, body: updateCache.data };
@@ -1356,7 +1366,7 @@ function handleSyncRuntime(data) {
     status: 200,
     body: {
       ok: true,
-      plugin_version: String(PLUGIN_META.version || '0.30.1'),
+      plugin_version: String(PLUGIN_META.version || '0.31.0'),
       updated_count: updated.length,
       updated_projects: updated,
       skipped_busy: skippedBusy,
@@ -1608,6 +1618,9 @@ async function handleRenderTurntable(data) {
   const fps = Math.min(60, Math.max(12, parseInt(data?.fps, 10) || 24));
   const samples = Math.min(64, Math.max(4, parseInt(data?.samples, 10) || 16));
   const resStr = typeof data?.res === 'string' && /^\d{3,4}x\d{3,4}$/i.test(data.res.trim()) ? data.res.trim() : '1280x720';
+  const mode = String(data?.mode || 'turntable').trim().toLowerCase() === 'cinematic' ? 'cinematic' : 'turntable';
+  const rawMood = String(data?.mood || settings.cinema_style || 'auto').trim().toLowerCase();
+  const mood = ['auto', 'clean', 'moody', 'blueprint'].includes(rawMood) ? rawMood : 'auto';
   const relOut = `exports/${slug}_turntable.mp4`;
   const outMp4 = path.join(pDir, 'exports', `${slug}_turntable.mp4`);
 
@@ -1623,6 +1636,8 @@ async function handleRenderTurntable(data) {
     `--fps=${fps}`,
     `--res=${resStr}`,
     `--samples=${samples}`,
+    `--mode=${mode}`,
+    `--mood=${mood}`,
   );
 
   activeTurntables.add(slug);
@@ -1672,6 +1687,8 @@ async function handleRenderTurntable(data) {
         frames,
         fps,
         res: resStr,
+        mode,
+        mood,
         duration_s: durationS,
         projects: scanProjects(outDir),
       },
@@ -1982,7 +1999,7 @@ function handleExportConfig() {
       bundle: {
         schema_version: 1,
         service: 'agy-blender-demo',
-        plugin_version: String(PLUGIN_META.version || '0.30.1'),
+        plugin_version: String(PLUGIN_META.version || '0.31.0'),
         exported_at: new Date().toISOString(),
         settings: portableSettings,
         ui_calibration: loadGlobalCalibration(),
@@ -2884,7 +2901,7 @@ function startStandaloneHttp() {
           body: {
             ok: true,
             service: 'agy-blender-demo',
-            version: PLUGIN_META.version || '0.30.1',
+            version: PLUGIN_META.version || '0.31.0',
             port,
           },
         });
@@ -3116,7 +3133,7 @@ function startStandaloneHttp() {
     standaloneServerActive = true;
     const url = `http://${host}:${port}/`;
     console.log('==============================================================');
-    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.30.1'} (Standalone Mode)`);
+    console.log(`  Blender Demo Studio v${PLUGIN_META.version || '0.31.0'} (Standalone Mode)`);
     console.log(`  URL      : ${url}`);
     console.log(`  Settings : ${USER_SETTINGS_PATH}`);
     console.log('  Tekan Ctrl+C di jendela ini untuk menutup studio.');

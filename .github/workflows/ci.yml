@@ -352,6 +352,18 @@ jobs:
                     const impIdx301 = mainSrc21.indexOf('async function handleImportBlend(');
                     const impSlice301 = mainSrc21.slice(impIdx301, impIdx301 + 6500);
                     assert.ok(impSlice301.slice(impSlice301.indexOf('--save-blend'), impSlice301.indexOf('--save-blend') + 50).includes('--lang='), 'main.mjs handleImportBlend missing --lang on Step 2');
+                    // Regression tests (v0.31.0): Cinema Grade Edition (360 curved cyclorama, AgX studio moods, living camera & crane orbit, sym-explode, chapter cards, 3D callouts, cinematic reel & Studio toggles)
+                    assert.ok(coreSrc24.includes('def _create_curved_cyclorama_mesh') && coreSrc24.includes('def resolve_studio_mood') && coreSrc24.includes('def apply_studio_mood') && coreSrc24.includes('def show_chapter_card') && coreSrc24.includes('def set_callout_3d') && coreSrc24.includes('def _begin_living_drift') && coreSrc24.includes('per_obj_offsets') && coreSrc24.includes('crane_pitch_wave') && coreSrc24.includes('safe_agx_looks'), 'blender_demo_core.py missing v0.31.0 Cinema Grade helpers');
+                    assert.ok(!coreSrc24.includes('bl_rna.properties[\x22view_transform\x22].enum_items') && !hqSrc28.includes('bl_rna.properties[\x22view_transform\x22].enum_items'), 'Do not query dynamic OCIO view_transform enum_items via bl_rna');
+                    assert.ok(impSrc23.includes('resolve_studio_mood') && impSrc23.includes('Sym-Explode') && impSrc23.includes('per_obj_offsets') && impSrc23.includes('crane_pitch_wave') && impSrc23.includes('dolly_zoom_ratio'), 'import_blend_to_demo.py missing v0.31.0 Cinema Grade choreography');
+                    assert.ok(ttSrc27.includes('--mode=') && ttSrc27.includes('is_cinematic') && ttSrc27.includes('TRACK_TO') && ttSrc27.includes('aperture_fstop') && ttSrc27.includes('apply_studio_mood'), 'render_turntable.py missing v0.31.0 Cinematic Product Reel mode');
+                    assert.ok(uiSrc22.includes('id=\x22cinemaSegment\x22') && uiSrc22.includes('curved_cyclorama') && uiSrc22.includes('living_camera') && uiSrc22.includes('chapter_cards') && uiSrc22.includes('part_callouts') && uiSrc22.includes('cinematic'), 'ui.html missing v0.31.0 cinema controls or presets');
+                    const cinPut = await (await fetch(base + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cinema_style: 'moody', features: { curved_cyclorama: false, living_camera: false, chapter_cards: false, part_callouts: false } }) })).json();
+                    assert.equal(cinPut.settings.cinema_style, 'moody', 'PUT /api/settings cinema_style moody must persist');
+                    assert.equal(cinPut.settings.features.curved_cyclorama, false, 'PUT /api/settings curved_cyclorama=false must persist');
+                    assert.equal(cinPut.settings.features.part_callouts, false, 'PUT /api/settings part_callouts=false must persist');
+                    const cinBad = await (await fetch(base + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cinema_style: 'invalid_xyz' }) })).json();
+                    assert.equal(cinBad.settings.cinema_style, 'auto', 'Invalid cinema_style must sanitize to auto');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }

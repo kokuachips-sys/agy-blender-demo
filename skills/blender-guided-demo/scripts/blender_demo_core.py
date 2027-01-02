@@ -1,6 +1,8 @@
 """
 blender_demo_core.py — Engine reusable demo pemodelan 3D terpandu INSIDE BLENDER (Windows).
-Versi: 0.30.1 — Hardening v18: Render Engine/Clip Restore, GLB Lantai/Cutaway Parity & Studio Lightbox/Edit-Bab Polish:
+Versi: 0.31.0 — Cinema Grade Edition (360° Curved Infinity Cyclorama, Studio Moods & AgX Looks, Dimmer Fade-In,
+               Living Camera Micro-Drift & Hero Crane Orbit, True Symmetrical Exploded-View, Chapter Title Cards,
+               & 3D Part Callouts):
   - PID-exact Win32 HWND matching (anti salah tangkap jendela Explorer/Browser yang berjudul "Blender").
   - Per-Monitor DPI v2 + multi-monitor safe ClientToScreen + skala HUD proporsional 1080p/1440p/4K HiDPI.
   - Dukungan orientasi model multi-arah (front_axis: "-Y", "+Y", "+X", "-X") di Auto-Studio, Contact Sheet, & Director.
@@ -35,7 +37,7 @@ try:
 except Exception:
     _np = None
 
-CORE_VERSION = "0.30.1"
+CORE_VERSION = "0.31.0"
 
 _I18N = {
     "id": {
@@ -815,8 +817,130 @@ def exit_edit_mode():
 # ---------------------------------------------------------------------------
 # Auto-Studio, Hardened Headless Geometry Audit & 4-Angle Contact Sheet
 # ---------------------------------------------------------------------------
-def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front_axis="-Y"):
-    """Pasang studio secara bertahap ('floor', 'key', 'fill', 'rim', 'camera') atau sekaligus ('all')."""
+def _create_curved_cyclorama_mesh(name, flat_r, wall_h, rad_segs=48, arc_segs=10):
+    """Bangun 360° seamless infinity dish cyclorama (lantai datar + dinding lengkung halus, nol garis horizon & nol halangan kamera)."""
+    bm = bmesh.new()
+    # Profile rings from center (r=0, z=0) -> flat floor edge (r=flat_r, z=0) -> smooth quarter-circle cove up to wall_h
+    profile = [(flat_r * 0.45, 0.0), (flat_r, 0.0)]
+    for k in range(1, arc_segs + 1):
+        ang = (math.pi * 0.5) * (k / float(arc_segs))
+        r_k = flat_r + wall_h * math.sin(ang)
+        z_k = wall_h * (1.0 - math.cos(ang))
+        profile.append((r_k, z_k))
+    # Tambah bibir atas vertikal tipis agar sudut kamera rendah tidak pernah melihat tepi atas mangkuk
+    profile.append((flat_r + wall_h, wall_h * 1.45))
+
+    center_v = bm.verts.new((0.0, 0.0, 0.0))
+    rings = []
+    for r_val, z_val in profile:
+        ring = []
+        for s in range(rad_segs):
+            a = math.tau * (s / float(rad_segs))
+            ring.append(bm.verts.new((r_val * math.cos(a), r_val * math.sin(a), z_val)))
+        rings.append(ring)
+
+    # Center fan (CCW viewed from +Z so normal points +Z!)
+    r0 = rings[0]
+    for s in range(rad_segs):
+        bm.faces.new((center_v, r0[s], r0[(s + 1) % rad_segs]))
+    # Quad strips along profile (normal points UP & INWARD!)
+    for ri in range(len(rings) - 1):
+        ra = rings[ri]
+        rb = rings[ri + 1]
+        for s in range(rad_segs):
+            sn = (s + 1) % rad_segs
+            bm.faces.new((ra[s], rb[s], rb[sn], ra[sn]))
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    # Pastikan normal menghadap ke dalam & ke atas (+Z pada lantai tengah)
+    if bm.faces:
+        bm.faces.ensure_lookup_table()
+        if bm.faces[0].normal.z < 0.0:
+            bmesh.ops.reverse_faces(bm, faces=bm.faces)
+
+    mesh = bpy.data.meshes.new(name + "_Mesh")
+    bm.to_mesh(mesh)
+    bm.free()
+    for p in mesh.polygons:
+        p.use_smooth = True
+    return mesh
+
+
+def resolve_studio_mood(cinema_style=None, has_rich_emissive=False):
+    """Tentukan mood studio efektif ('clean', 'moody', 'blueprint') dari cinema_style & sifat emisi model."""
+    st = str(cinema_style or (load_plugin_settings() or {}).get("cinema_style") or "auto").strip().lower()
+    if st in ("clean", "moody", "blueprint"):
+        return st
+    return "moody" if has_rich_emissive else "clean"
+
+
+def apply_studio_mood(scene=None, mood="clean", floor_obj=None):
+    """Terapkan warna World, AgX Contrast Look, & opsi material lantai sesuai mood sinematik."""
+    sc = scene or bpy.context.scene
+    m = str(mood or "clean").strip().lower()
+    world_cfg = {
+        "clean": ((0.19, 0.21, 0.24, 1.0), 0.85, "AgX - Medium High Contrast"),
+        "moody": ((0.045, 0.052, 0.070, 1.0), 0.55, "AgX - High Contrast"),
+        "blueprint": ((0.060, 0.092, 0.145, 1.0), 0.72, "AgX - Medium High Contrast"),
+    }
+    w_col, w_str, want_look = world_cfg.get(m, world_cfg["clean"])
+
+    world = sc.world
+    if world is None:
+        world = bpy.data.worlds.new("World")
+        sc.world = world
+    nt = ensure_nodes(world)
+    if nt is not None:
+        bg = find_node_by_type(nt, "Background", "BACKGROUND")
+        out_w = find_node_by_type(nt, "World Output", "OUTPUT_WORLD")
+        if bg is None:
+            bg = nt.nodes.new("ShaderNodeBackground")
+        if out_w is None:
+            out_w = nt.nodes.new("ShaderNodeOutputWorld")
+        if not out_w.inputs["Surface"].is_linked:
+            nt.links.new(bg.outputs["Background"], out_w.inputs["Surface"])
+        bg.inputs["Color"].default_value = w_col
+        bg.inputs["Strength"].default_value = w_str
+
+    if hasattr(sc, "view_settings"):
+        vs = sc.view_settings
+        agx_ok = False
+        try:
+            vs.view_transform = "AgX"
+            agx_ok = True
+        except Exception:
+            pass
+        if agx_ok and hasattr(vs, "look"):
+            for lk in (want_look, "AgX - Medium High Contrast"):
+                try:
+                    vs.look = lk
+                    break
+                except Exception:
+                    pass
+
+    if floor_obj is not None and getattr(floor_obj, "data", None) is not None and floor_obj.data.materials:
+        fmat = floor_obj.data.materials[0]
+        if fmat is not None:
+            fnt = ensure_nodes(fmat)
+            fbsdf = find_node_by_type(fnt, "Principled BSDF", "BSDF_PRINCIPLED")
+            if fbsdf is not None:
+                if m == "moody":
+                    fbsdf.inputs["Base Color"].default_value = (0.068, 0.075, 0.092, 1.0)
+                    fbsdf.inputs["Roughness"].default_value = 0.41
+                elif m == "blueprint":
+                    fbsdf.inputs["Base Color"].default_value = (0.085, 0.115, 0.165, 1.0)
+                    fbsdf.inputs["Roughness"].default_value = 0.48
+                elif m == "clean" and fmat.name.startswith("Mat_Lantai_Studio"):
+                    fbsdf.inputs["Base Color"].default_value = (0.28, 0.30, 0.34, 1.0)
+                    fbsdf.inputs["Roughness"].default_value = 0.64
+    return m
+
+
+def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front_axis="-Y", curved=None, mood=None, upgrade_curved=False):
+    """Pasang studio secara bertahap ('floor', 'key', 'fill', 'rim', 'camera') atau sekaligus ('all').
+
+    Mendukung 360° Seamless Curved Infinity Cyclorama & mood sinematik ('clean' / 'moody' / 'blueprint').
+    """
     b = compute_bounds(col_model, include_hidden=False)
     if b["size"].length < 1e-6:
         b = compute_bounds(col_model, include_hidden=True)
@@ -824,17 +948,33 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
     r = max(0.005, b["radius"])
     st = str(stage).lower()
     created = []
+    feats = (load_plugin_settings() or {}).get("features") or {}
+    use_curved = bool(feats.get("curved_cyclorama", True)) if curved is None else bool(curved)
+    eff_mood = resolve_studio_mood(mood)
 
     if st in ("all", "floor"):
         floor_name = "Lantai_Studio"
-        want_size = max(24.0, r * 42.0)
+        flat_r = max(9.0, r * 10.0)
+        wall_h = max(8.0, flat_r * 0.85)
+        want_size = max(24.0, (flat_r + wall_h) * 2.0)
         floor_obj = bpy.data.objects.get(floor_name)
+        if floor_obj is not None and upgrade_curved and use_curved and floor_obj.type == "MESH" and floor_obj.data is not None and len(floor_obj.data.polygons) <= 8:
+            old_mats = list(floor_obj.data.materials)
+            new_me = _create_curved_cyclorama_mesh(floor_name, flat_r=flat_r, wall_h=wall_h)
+            for m_old in old_mats:
+                if m_old is not None:
+                    new_me.materials.append(m_old)
+            floor_obj.data = new_me
+            floor_obj.scale = (1.0, 1.0, 1.0)
         if floor_obj is None:
-            bm = bmesh.new()
-            bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=want_size)
-            mesh = bpy.data.meshes.new(floor_name + "_Mesh")
-            bm.to_mesh(mesh)
-            bm.free()
+            if use_curved:
+                mesh = _create_curved_cyclorama_mesh(floor_name, flat_r=flat_r, wall_h=wall_h)
+            else:
+                bm = bmesh.new()
+                bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=want_size)
+                mesh = bpy.data.meshes.new(floor_name + "_Mesh")
+                bm.to_mesh(mesh)
+                bm.free()
             floor_obj = bpy.data.objects.new(floor_name, mesh)
             link_to_col(floor_obj, col_studio)
         elif floor_obj.type == "MESH":
@@ -844,21 +984,14 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
                 mult = want_size / cur_w
                 floor_obj.scale.x *= mult
                 floor_obj.scale.y *= mult
+                if len(floor_obj.data.polygons) > 8:
+                    floor_obj.scale.z *= mult
         floor_z = 0.0 if abs(b["min"].z) <= 0.02 else float(b["min"].z)
         floor_obj.location = (center.x, center.y, floor_z)
         if mat_floor is not None:
             assign_material([floor_obj], mat_floor, replace=True)
+        apply_studio_mood(bpy.context.scene, mood=eff_mood, floor_obj=floor_obj)
         created.append(floor_obj)
-
-        world = bpy.context.scene.world
-        if world is None:
-            world = bpy.data.worlds.new("World")
-            bpy.context.scene.world = world
-        nt = ensure_nodes(world)
-        bg = find_node_by_type(nt, "Background", "BACKGROUND")
-        if bg:
-            bg.inputs["Color"].default_value = (0.19, 0.21, 0.24, 1.0)
-            bg.inputs["Strength"].default_value = 0.85
 
     def _area(name, rel_pos, base_energy, size_mult, color):
         old = bpy.data.objects.get(name)
@@ -876,12 +1009,17 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
         link_to_col(lo, col_studio)
         return lo
 
+    key_mult = 1.18 if eff_mood == "moody" else 1.0
+    fill_mult = 0.72 if eff_mood == "moody" else 1.0
+    rim_mult = 1.38 if eff_mood in ("moody", "blueprint") else 1.0
+    rim_col = (0.55, 0.88, 1.0) if eff_mood == "blueprint" else ((0.76, 0.90, 1.0) if eff_mood == "moody" else (0.95, 0.98, 1.0))
+
     if st in ("all", "key"):
-        created.append(_area("Lampu_Key", (2.6, -2.8, 2.8), 145.0, 2.1, (1.0, 0.96, 0.91)))
+        created.append(_area("Lampu_Key", (2.6, -2.8, 2.8), 145.0 * key_mult, 2.1, (1.0, 0.96, 0.91)))
     if st in ("all", "fill"):
-        created.append(_area("Lampu_Fill", (-3.0, -1.7, 1.8), 58.0, 2.6, (0.86, 0.92, 1.0)))
+        created.append(_area("Lampu_Fill", (-3.0, -1.7, 1.8), 58.0 * fill_mult, 2.6, (0.86, 0.92, 1.0)))
     if st in ("all", "rim"):
-        created.append(_area("Lampu_Rim", (-0.8, 3.2, 2.5), 95.0, 1.9, (0.95, 0.98, 1.0)))
+        created.append(_area("Lampu_Rim", (-0.8, 3.2, 2.5), 95.0 * rim_mult, 1.9, rim_col))
 
     if st in ("all", "camera"):
         cam_name = "Kamera_Utama"
@@ -910,9 +1048,9 @@ def setup_studio_stage(col_model, col_studio, stage="all", mat_floor=None, front
     return created, b
 
 
-def setup_auto_studio(col_model, col_studio, mat_floor=None, front_axis="-Y"):
-    """Skalakan lantai, 3 lampu AREA (visible_camera=False) sesuai front_axis, dan kamera hero otomatis (idempoten)."""
-    created, b = setup_studio_stage(col_model, col_studio, stage="all", mat_floor=mat_floor, front_axis=front_axis)
+def setup_auto_studio(col_model, col_studio, mat_floor=None, front_axis="-Y", curved=None, mood=None):
+    """Skalakan cyclorama 360°, 3 lampu AREA (visible_camera=False) sesuai front_axis & mood, dan kamera hero otomatis (idempoten)."""
+    created, b = setup_studio_stage(col_model, col_studio, stage="all", mat_floor=mat_floor, front_axis=front_axis, curved=curved, mood=mood)
     floor_obj = bpy.data.objects.get("Lantai_Studio")
     cam_obj = bpy.data.objects.get("Kamera_Utama")
     return floor_obj, cam_obj, b
@@ -1159,20 +1297,32 @@ def sanitize_render_scene(scene=None, cam=None, preserve_color_mgmt=False):
                 pass
 
     # Normalkan Color Management ekstrem (exposure=-6, gamma=3, Raw/False Color) agar tidak hitam pekat
+    # Tetap pertahankan AgX cinema contrast look yang aman dari apply_studio_mood()!
     if not preserve_color_mgmt and hasattr(sc, "view_settings"):
         vs = sc.view_settings
         try:
             vs.exposure = 0.0
             vs.gamma = 1.0
-            if hasattr(vs, "look"):
-                vs.look = "None"
             cur_vt = str(getattr(vs, "view_transform", ""))
             if cur_vt not in ("AgX", "Filmic", "Khronos PBR Neutral", "Standard"):
-                vt_items = [it.identifier for it in vs.bl_rna.properties["view_transform"].enum_items]
                 for pref in ("AgX", "Filmic", "Standard"):
-                    if pref in vt_items:
+                    try:
                         vs.view_transform = pref
+                        cur_vt = pref
                         break
+                    except Exception:
+                        pass
+            if hasattr(vs, "look"):
+                safe_agx_looks = {
+                    "None",
+                    "AgX - Base Contrast",
+                    "AgX - Medium Contrast",
+                    "AgX - Medium High Contrast",
+                    "AgX - High Contrast",
+                }
+                cur_look = str(getattr(vs, "look", "None"))
+                if not (cur_vt == "AgX" and cur_look in safe_agx_looks):
+                    vs.look = "None"
         except Exception:
             pass
 
@@ -1946,8 +2096,12 @@ class ViewportHUD:
         self.toast_until = 0.0
         self.time_label = ""
         self.ripples = []
+        self.chapter_card = None
+        self.callout = None
         self.show_hud = True
         self.show_screencast = True
+        self.show_chapter_cards = True
+        self.show_part_callouts = True
         self._handler = None
         self._shader = None
 
@@ -2007,6 +2161,28 @@ class ViewportHUD:
     def show_toast(self, text, duration=1.4):
         self.toast_text = str(text)
         self.toast_until = time.time() + max(0.3, float(duration))
+
+    def show_chapter_card(self, idx, total, title, duration=1.70):
+        """Tampilkan kartu judul bab sinematik (slide-in & fade-out halus) saat berpindah bab."""
+        if not self.show_chapter_cards or not title:
+            return
+        self.chapter_card = (int(idx), int(total), str(title).strip(), time.time(), max(0.6, float(duration)))
+
+    def set_callout_3d(self, pt3d, text, subtext="", duration=1.75):
+        """Tempelkan pin label teknis 3D mengambang dengan leader line mengikuti posisi objek di viewport."""
+        if not self.show_part_callouts or not text:
+            return
+        self.callout = (Vector(pt3d), str(text).strip()[:42], str(subtext or "").strip()[:30], time.time(), max(0.5, float(duration)))
+
+    def clear_callout(self):
+        self.callout = None
+
+    def _draw_line(self, pts, color):
+        sh = self._get_shader()
+        batch = batch_for_shader(sh, "LINE_STRIP", {"pos": pts})
+        sh.bind()
+        sh.uniform_float("color", color)
+        batch.draw(sh)
 
     def _draw_rect(self, x, y, w, h, color):
         sh = self._get_shader()
@@ -2107,7 +2283,9 @@ class ViewportHUD:
         now_t = time.time()
         has_toast = bool(self.toast_text and now_t < self.toast_until)
         has_ring = bool(self.ring_pos is not None and self.ring_alpha > 0.01)
-        if not self.show_hud and not self.show_screencast and not has_toast and not has_ring and not self.ripples:
+        has_card = bool(self.show_chapter_cards and self.chapter_card is not None and (now_t - self.chapter_card[3]) < self.chapter_card[4])
+        has_callout = bool(self.show_part_callouts and self.callout is not None and (now_t - self.callout[3]) < self.callout[4])
+        if not self.show_hud and not self.show_screencast and not has_toast and not has_ring and not self.ripples and not has_card and not has_callout:
             return
         rw, rh = region.width, region.height
         ui_s = max(1.0, min(2.0, get_ui_scale()))
@@ -2244,6 +2422,80 @@ class ViewportHUD:
                 alive.append((rx, ry, t0, dur))
         self.ripples = alive
 
+        # 6. Cinematic Chapter Title Card (upper-center motion banner dengan garis aksen animasi)
+        if has_card:
+            c_idx, c_tot, c_title, c_t0, c_dur = self.chapter_card
+            el = now_t - c_t0
+            fade_in = min(1.0, el / 0.24)
+            fade_out = min(1.0, max(0.0, (c_dur - el) / 0.36))
+            ca = ease_out_cubic(fade_in) * fade_out
+            slide_dx = (1.0 - ease_out_cubic(fade_in)) * int(round(24 * ui_s))
+            chap_tag = (f"CHAPTER {c_idx:02d} / {c_tot:02d}" if self.lang == "en" else f"BAB {c_idx:02d} / {c_tot:02d}")
+            blf.size(font_id, int(round(12 * ui_s)))
+            tw_tag, _ = blf.dimensions(font_id, chap_tag)
+            blf.size(font_id, int(round(20 * ui_s)))
+            max_cw = min(int(round(560 * ui_s)), max(int(round(260 * ui_s)), rw - int(round(220 * ui_s))))
+            title_fit = _fit_text_ellipsis(font_id, c_title, max_cw - int(round(44 * ui_s)))
+            tw_tit, _ = blf.dimensions(font_id, title_fit)
+            cw = max(int(round(220 * ui_s)), min(max_cw, max(tw_tag, tw_tit) + int(round(48 * ui_s))))
+            ch_h = int(round(62 * ui_s))
+            cx_card = (rw - cw) * 0.5 + slide_dx
+            cy_card = rh - ch_h - int(round(44 * ui_s))
+            if has_toast:
+                cy_card -= int(round(38 * ui_s))
+            self._draw_rect(cx_card, cy_card, cw, ch_h, (0.045, 0.060, 0.090, 0.88 * ca))
+            self._draw_rect_outline(cx_card, cy_card, cw, ch_h, (0.28, 0.52, 0.78, 0.65 * ca))
+            bar_prog = min(1.0, el / max(0.35, c_dur * 0.65))
+            self._draw_rect(cx_card, cy_card, cw * ease_out_cubic(bar_prog), int(round(3 * ui_s)), (0.22, 0.78, 0.99, 0.95 * ca))
+            blf.size(font_id, int(round(11 * ui_s)))
+            blf.color(font_id, 0.49, 0.85, 1.0, 0.98 * ca)
+            blf.position(font_id, cx_card + int(round(20 * ui_s)), cy_card + ch_h - int(round(22 * ui_s)), 0)
+            blf.draw(font_id, chap_tag)
+            blf.size(font_id, int(round(19 * ui_s)))
+            blf.color(font_id, 0.98, 0.99, 1.0, 1.0 * ca)
+            blf.position(font_id, cx_card + int(round(20 * ui_s)), cy_card + int(round(13 * ui_s)), 0)
+            blf.draw(font_id, title_fit)
+
+        # 7. Floating 3D Part Callout Pin (leader line + pill menempel presisi pada objek 3D)
+        if has_callout:
+            co_pt, co_txt, co_sub, co_t0, co_dur = self.callout
+            el_c = now_t - co_t0
+            co_a = min(1.0, el_c / 0.18) * min(1.0, max(0.0, (co_dur - el_c) / 0.28))
+            _, _, p2d_c = project_3d_to_region(co_pt)
+            if p2d_c is not None and co_a > 0.02:
+                px_c, py_c = p2d_c[0], p2d_c[1]
+                if 20 < px_c < rw - 20 and (by + bar_h + 16) < py_c < rh - 24:
+                    blf.size(font_id, int(round(13 * ui_s)))
+                    w_main, _ = blf.dimensions(font_id, co_txt)
+                    w_sub = 0
+                    if co_sub:
+                        blf.size(font_id, int(round(10 * ui_s)))
+                        w_sub, _ = blf.dimensions(font_id, co_sub)
+                    pw_c = max(int(round(92 * ui_s)), max(w_main, w_sub) + int(round(22 * ui_s)))
+                    ph_c = int(round((38 if co_sub else 24) * ui_s))
+                    arm = int(round(28 * ui_s))
+                    go_left = (px_c + arm + pw_c + 20 > rw)
+                    go_down = (py_c + arm + ph_c + 24 > rh)
+                    kx_c = px_c + (-arm if go_left else arm)
+                    ky_c = py_c + (-arm if go_down else arm)
+                    bx_c = (kx_c - pw_c) if go_left else kx_c
+                    by_c = (ky_c - ph_c) if go_down else ky_c
+                    # Anchor dot + leader polyline
+                    dot_r = max(3, int(round(3.5 * ui_s)))
+                    self._draw_rect(px_c - dot_r, py_c - dot_r, dot_r * 2, dot_r * 2, (0.99, 0.78, 0.22, 0.95 * co_a))
+                    self._draw_line([(px_c, py_c), (kx_c, ky_c), (bx_c if go_left else (bx_c + pw_c), ky_c)], (0.32, 0.80, 0.99, 0.85 * co_a))
+                    self._draw_rect(bx_c, by_c, pw_c, ph_c, (0.055, 0.072, 0.105, 0.86 * co_a))
+                    self._draw_rect_outline(bx_c, by_c, pw_c, ph_c, (0.32, 0.80, 0.99, 0.65 * co_a))
+                    blf.size(font_id, int(round(13 * ui_s)))
+                    blf.color(font_id, 0.97, 0.99, 1.0, 0.98 * co_a)
+                    blf.position(font_id, bx_c + int(round(10 * ui_s)), by_c + int(round((18 if co_sub else 7) * ui_s)), 0)
+                    blf.draw(font_id, co_txt)
+                    if co_sub:
+                        blf.size(font_id, int(round(10 * ui_s)))
+                        blf.color(font_id, 0.49, 0.84, 0.99, 0.92 * co_a)
+                        blf.position(font_id, bx_c + int(round(10 * ui_s)), by_c + int(round(5 * ui_s)), 0)
+                        blf.draw(font_id, co_sub)
+
         gpu.state.blend_set("NONE")
 
 
@@ -2278,6 +2530,10 @@ class DemoDirector:
             self.hud.show_hud = bool(feats["show_hud"])
         if "show_screencast" in feats:
             self.hud.show_screencast = bool(feats["show_screencast"])
+        self.hud.show_chapter_cards = bool(feats.get("chapter_cards", True))
+        self.hud.show_part_callouts = bool(feats.get("part_callouts", True))
+        self.living_camera = bool(feats.get("living_camera", True))
+        self.cinema_style = str(self.plugin_settings.get("cinema_style") or "auto").strip().lower()
         self.queue = []
         self._pending_chapter = None
         self.max_step_seen = 0
@@ -2317,6 +2573,27 @@ class DemoDirector:
         self.cam_state["pitch"] = float(pitch)
         self.cam_state["dist"] = float(dist)
         set_view_orbit(target, yaw_deg=yaw, pitch_deg=pitch, dist=dist)
+
+    def _begin_living_drift(self, yaw_span=4.2, pitch_span=0.8):
+        if not self.living_camera:
+            return None
+        return (
+            self.cam_state["target"].copy(),
+            float(self.cam_state["yaw"]),
+            float(self.cam_state["pitch"]),
+            float(self.cam_state["dist"]),
+            float(yaw_span),
+            float(pitch_span),
+        )
+
+    def _tick_living_drift(self, snap, t):
+        if snap is None or not self.living_camera:
+            return
+        tgt, y0, p0, d0, y_span, p_span = snap
+        e = ease_in_out(t)
+        yv = y0 + y_span * e
+        pv = max(24.0, min(83.0, p0 + p_span * math.sin(math.pi * e)))
+        self.set_orbit_state(tgt, yv, pv, d0)
 
     def shading_btn(self, mode):
         return get_shading_button_screen(mode, self.calibration)
@@ -2407,6 +2684,7 @@ class DemoDirector:
                     "title": str(c[2]),
                 })
                 self.hud.set_chapter(c[0], c[1], c[2])
+                self.hud.show_chapter_card(c[0], c[1], c[2], duration=1.70)
                 if fn:
                     fn()
 
@@ -2587,12 +2865,18 @@ class DemoDirector:
                 _apply_scale_pose(o, sc0, loc0, piv_l, rm, rinv, st0.x, st0.y, st0.z)
             select_only(objs)
             state["center"] = compute_bounds(objs, include_hidden=True)["center"]
+            state["cam_drift"] = self._begin_living_drift(yaw_span=3.8, pitch_span=0.7)
+            if objs:
+                lead_lbl = objs[0].name.replace("_", " ")
+                sub_lbl = f"+{len(objs) - 1} parts" if len(objs) > 1 else ("Scale Reveal" if self.lang == "en" else "Rakit Scale")
+                self.hud.set_callout_3d(state["pivots_world"][0], lead_lbl, sub_lbl, duration=max(1.2, dur * 0.92))
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
             objs = state.get("objs", [])
             if not objs:
                 return
+            self._tick_living_drift(state.get("cam_drift"), t)
             n = len(objs)
             active_pt = state["center"]
             for i, (o, sc0, st0, loc0, piv_w, piv_l, rm, rinv) in enumerate(zip(objs, state["orig_scale"], state["start_scales"], state["orig_loc"], state["pivots_world"], state["pivots_local"], state["rot_m"], state["rot_inv"])):
@@ -2631,8 +2915,8 @@ class DemoDirector:
 
         self.add_phase(dur, _start, _tick)
 
-    def add_slide_assembly_phase(self, objs_fn, idx, desc, shortcut="G → Snap Pasang", slide_offset=(0.0, 0.0, 0.25), dur=2.0, keys=("G",), mouse_btn="LMB", stagger=0.0, click_each=False):
-        """Efek rakit mekanis (exploded-view slide-in), aman untuk Parent-Child, anti-teleport, & ripple click_each!"""
+    def add_slide_assembly_phase(self, objs_fn, idx, desc, shortcut="G → Snap Pasang", slide_offset=(0.0, 0.0, 0.25), dur=2.0, keys=("G",), mouse_btn="LMB", stagger=0.0, click_each=False, per_obj_offsets=None):
+        """Efek rakit mekanis (exploded-view slide-in + simetri kiri/kanan per_obj_offsets!), aman untuk Parent-Child, anti-teleport, & ripple click_each!"""
         state = {}
 
         def _start():
@@ -2644,24 +2928,39 @@ class DemoDirector:
                 return
             bpy.context.view_layer.update()
             state["dst"] = [o.location.copy() for o in objs]
-            off_w = Vector(slide_offset)
-            state["offs"] = [
-                (ps.to_3x3().inverted_safe() @ off_w) if (ps := _object_parent_space(o)) is not None else off_w.copy()
-                for o in objs
-            ]
+            def_off = Vector(slide_offset)
+            offs_local = []
+            for oi, o in enumerate(objs):
+                if isinstance(per_obj_offsets, dict) and o in per_obj_offsets:
+                    off_w = Vector(per_obj_offsets[o])
+                elif isinstance(per_obj_offsets, dict) and o.name in per_obj_offsets:
+                    off_w = Vector(per_obj_offsets[o.name])
+                elif isinstance(per_obj_offsets, (list, tuple)) and oi < len(per_obj_offsets):
+                    off_w = Vector(per_obj_offsets[oi])
+                else:
+                    off_w = def_off.copy()
+                ps = _object_parent_space(o)
+                offs_local.append((ps.to_3x3().inverted_safe() @ off_w) if ps is not None else off_w)
+            state["offs"] = offs_local
             state["pulsed"] = [False] * len(objs)
+            dst_center0 = compute_bounds([objs[0]], include_hidden=True)["center"]
             for i, (o, dst, off_l) in enumerate(zip(objs, state["dst"], state["offs"])):
                 hide_initially = bool(stagger > 0.0 and len(objs) > 1 and i > 0)
                 o.hide_viewport = hide_initially
                 o.hide_render = hide_initially
                 o.location = dst + off_l
             select_only(objs)
+            state["cam_drift"] = self._begin_living_drift(yaw_span=4.2, pitch_span=0.8)
+            lead_lbl = objs[0].name.replace("_", " ")
+            sub_lbl = (f"Exploded ×{len(objs)}" if len(objs) > 1 else ("Snap Assembly" if self.lang == "en" else "Rakit Presisi"))
+            self.hud.set_callout_3d(dst_center0, lead_lbl, sub_lbl, duration=max(1.2, dur * 0.92))
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
             objs = state.get("objs", [])
             if not objs:
                 return
+            self._tick_living_drift(state.get("cam_drift"), t)
             n = len(objs)
             lead = objs[0]
             for i, (o, dst, off_l) in enumerate(zip(objs, state["dst"], state["offs"])):
@@ -2755,6 +3054,8 @@ class DemoDirector:
             b = compute_bounds(all_objs, include_hidden=True)
             state["p0"] = b["min"].copy()
             state["p1"] = b["max"].copy()
+            state["cam_drift"] = self._begin_living_drift(yaw_span=5.5, pitch_span=1.0)
+            self.hud.set_callout_3d(b["center"], all_objs[0].name.replace("_", " "), "Mesh Build", duration=max(1.4, dur * 0.92))
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
@@ -2762,6 +3063,7 @@ class DemoDirector:
             other_objs = state["other_objs"]
             if not mesh_objs and not other_objs:
                 return
+            self._tick_living_drift(state.get("cam_drift"), t)
             e = ease_in_out(t)
             if mesh_objs:
                 bpy.context.scene.frame_set(int(max(1, min(101, 1 + e * 100))))
@@ -2834,9 +3136,9 @@ class DemoDirector:
 
         self.add_phase(dur, _start, _tick)
 
-    def add_studio_stage_phase(self, idx, desc, col_model, col_studio, stage="floor", mat_floor_fn=None, dur=1.8, shortcut="Shift+A → Studio", keys=("Shift", "A"), front_axis=None):
-        """Pasang komponen studio satu per satu ('floor', 'key', 'fill', 'rim', 'camera') untuk demo Ultra-Detail!"""
-        state = {"created": [], "pt": Vector((0, 0, 0))}
+    def add_studio_stage_phase(self, idx, desc, col_model, col_studio, stage="floor", mat_floor_fn=None, dur=1.8, shortcut="Shift+A → Studio", keys=("Shift", "A"), front_axis=None, mood=None):
+        """Pasang komponen studio satu per satu ('floor', 'key', 'fill', 'rim', 'camera') lengkap dengan animasi dimmer lampu & reveal cyclorama!"""
+        state = {"created": [], "pt": Vector((0, 0, 0)), "light_targets": [], "floor_obj": None, "floor_scale0": None}
         eff_front = self.front_axis if front_axis is None else str(front_axis).strip().upper()
         st = str(stage).lower()
 
@@ -2844,21 +3146,51 @@ class DemoDirector:
             exit_edit_mode()
             self.begin_step(idx, desc, shortcut, keys=keys, mouse_btn="LMB")
             mat_floor = mat_floor_fn() if callable(mat_floor_fn) else mat_floor_fn
-            created, b = setup_studio_stage(col_model, col_studio, stage=st, mat_floor=mat_floor, front_axis=eff_front)
+            created, b = setup_studio_stage(col_model, col_studio, stage=st, mat_floor=mat_floor, front_axis=eff_front, mood=mood)
             state["created"] = created
+            state["light_targets"] = []
+            state["floor_obj"] = None
+            state["floor_scale0"] = None
             if created:
                 select_only(created)
-                state["pt"] = created[0].location.copy() if st != "floor" else Vector((b["center"].x, b["center"].y, 0.02))
+                if st == "floor":
+                    fl = created[0]
+                    state["floor_obj"] = fl
+                    state["floor_scale0"] = fl.scale.copy()
+                    fl.scale = state["floor_scale0"] * 0.25
+                    state["pt"] = Vector((b["center"].x, b["center"].y, 0.02))
+                else:
+                    for obj_c in created:
+                        if obj_c.type == "LIGHT" and getattr(obj_c, "data", None) is not None:
+                            tgt_e = float(obj_c.data.energy)
+                            state["light_targets"].append((obj_c, tgt_e))
+                            obj_c.data.energy = tgt_e * 0.04
+                    state["pt"] = created[0].location.copy()
+                self.hud.set_callout_3d(state["pt"], created[0].name.replace("_", " "), "Studio Lighting" if st != "floor" else "Infinity Cyclorama", duration=max(1.2, dur * 0.90))
             else:
                 state["pt"] = b["center"].copy()
+            state["cam_drift"] = self._begin_living_drift(yaw_span=4.0, pitch_span=0.6)
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
+            self._tick_living_drift(state.get("cam_drift"), t)
+            e = ease_in_out(t)
+            if state["floor_obj"] is not None and state["floor_scale0"] is not None:
+                sc_m = 0.25 + 0.75 * ease_out_cubic(t)
+                state["floor_obj"].scale = state["floor_scale0"] * sc_m
+            for l_obj, tgt_e in state["light_targets"]:
+                if l_obj.name in bpy.data.objects and getattr(l_obj, "data", None) is not None:
+                    l_obj.data.energy = tgt_e * (0.04 + 0.96 * e)
             sp = project_3d_to_screen(state["pt"])
             if sp:
                 self.move_mouse_toward(sp, min(1.0, t * 1.25))
             self.hud.set_ring_3d(state["pt"], alpha=0.85 * (1.0 - 0.4 * t))
             if t >= 1.0:
+                if state["floor_obj"] is not None and state["floor_scale0"] is not None:
+                    state["floor_obj"].scale = state["floor_scale0"]
+                for l_obj, tgt_e in state["light_targets"]:
+                    if l_obj.name in bpy.data.objects and getattr(l_obj, "data", None) is not None:
+                        l_obj.data.energy = tgt_e
                 self.hud.pulse_click_3d(state["pt"])
                 self.hud.clear_ring()
 
@@ -2883,11 +3215,14 @@ class DemoDirector:
             state["mod"] = obj.modifiers.get(mod_name)
             if state["mod"] is not None:
                 setattr(state["mod"], prop_name, int(round(v0)) if is_int else v0)
+            state["cam_drift"] = self._begin_living_drift(yaw_span=4.0, pitch_span=0.7)
+            self.hud.set_callout_3d(compute_bounds([obj], include_hidden=True)["center"], obj.name.replace("_", " "), f"Modifier: {mod_name}", duration=max(1.3, dur * 0.92))
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
             if state.get("obj") is None:
                 return
+            self._tick_living_drift(state.get("cam_drift"), t)
             e = ease_in_out(t)
             mod = state.get("mod")
             if mod is not None:
@@ -2992,6 +3327,8 @@ class DemoDirector:
                     self.empty_edit_selections.append((int(idx), obj.name))
                     print(f"[WARN] Edit Mode langkah {idx} memilih 0 {m} pada '{obj.name}' — cek selector_fn!", flush=True)
             state["center"] = compute_bounds([obj], include_hidden=True)["center"]
+            state["cam_drift"] = self._begin_living_drift(yaw_span=4.8, pitch_span=0.8)
+            self.hud.set_callout_3d(state["center"], obj.name.replace("_", " "), f"Edit Mode ({select_mode.upper()})", duration=max(1.3, dur * 0.92))
             self.mouse_start = get_cursor_pos()
 
         def _tick(t):
@@ -2999,6 +3336,7 @@ class DemoDirector:
                 if t >= 1.0:
                     self.hud.clear_ring()
                 return
+            self._tick_living_drift(state.get("cam_drift"), t)
             if sweep_pts and len(sweep_pts) >= 2:
                 if t < 0.20:
                     p3 = Vector(sweep_pts[0])
@@ -3276,6 +3614,9 @@ class DemoDirector:
             state["pq"] = pq_list
             state["pinv_m3"] = pinv_m3_list
             state["center"] = compute_bounds(objs, include_hidden=True)["center"] if objs else Vector((0.0, 0.0, 0.0))
+            state["cam_drift"] = self._begin_living_drift(yaw_span=4.2, pitch_span=0.6)
+            if objs:
+                self.hud.set_callout_3d(state["center"], objs[0].name.replace("_", " "), "Motion Test" if self.lang == "en" else "Uji Mekanis", duration=max(1.3, dur * 0.92))
             select_only(objs)
             self.mouse_start = get_cursor_pos()
 
@@ -3283,6 +3624,7 @@ class DemoDirector:
             objs = state.get("objs", [])
             if not objs:
                 return
+            self._tick_living_drift(state.get("cam_drift"), t)
             w = math.sin(math.pi * max(0.0, min(1.0, t))) if ping_pong else ease_in_out(t)
             rd = Vector([math.radians(a) for a in rot_delta_deg])
             ld = Vector(loc_delta)
@@ -3375,8 +3717,8 @@ class DemoDirector:
 
         self.add_phase(dur, _start, _tick)
 
-    def add_rendered_studio_phase(self, idx, desc, col_model, col_studio, mat_floor_fn, dur=2.5, shortcut="Z → Rendered", keys=("Z",), front_axis=None):
-        """Satu panggilan bersih untuk restore Subsurf, pasang Auto-Studio (sesuai front_axis!), lalu klik Rendered."""
+    def add_rendered_studio_phase(self, idx, desc, col_model, col_studio, mat_floor_fn, dur=2.5, shortcut="Z → Rendered", keys=("Z",), front_axis=None, mood=None):
+        """Satu panggilan bersih untuk restore Subsurf, pasang Auto-Studio (cyclorama + mood + front_axis!), lalu klik Rendered."""
         state = {"switched": False}
         eff_front = self.front_axis if front_axis is None else str(front_axis).strip().upper()
 
@@ -3392,7 +3734,7 @@ class DemoDirector:
             )
             set_subsurf_preview_mode(col_model, preview=False)
             mat_floor = mat_floor_fn() if callable(mat_floor_fn) else mat_floor_fn
-            setup_auto_studio(col_model, col_studio, mat_floor=mat_floor, front_axis=eff_front)
+            setup_auto_studio(col_model, col_studio, mat_floor=mat_floor, front_axis=eff_front, mood=mood)
             bpy.ops.object.select_all(action="DESELECT")
             bpy.context.view_layer.objects.active = None
             self.mouse_start = get_cursor_pos()
@@ -3406,7 +3748,7 @@ class DemoDirector:
 
         self.add_phase(dur, _start, _tick)
 
-    def add_orbit_phase(self, idx, desc, target=None, yaw0=None, yaw1=None, pitch0=None, pitch1=None, dist0=None, dist1=None, dur=2.2, shortcut="MMB Drag Orbit"):
+    def add_orbit_phase(self, idx, desc, target=None, yaw0=None, yaw1=None, pitch0=None, pitch1=None, dist0=None, dist1=None, dur=2.2, shortcut="MMB Drag Orbit", crane_pitch_wave=0.0, dolly_zoom_ratio=1.0):
         state = {}
 
         def _start():
@@ -3424,11 +3766,17 @@ class DemoDirector:
 
         def _tick(t):
             e = ease_in_out(t)
+            base_p = state["p0"] + (state["p1"] - state["p0"]) * e
+            if crane_pitch_wave:
+                base_p = max(22.0, min(84.0, base_p + float(crane_pitch_wave) * math.sin(math.tau * e)))
+            base_d = state["d0"] + (state["d1"] - state["d0"]) * e
+            if dolly_zoom_ratio and abs(float(dolly_zoom_ratio) - 1.0) > 1e-4:
+                base_d *= 1.0 + (float(dolly_zoom_ratio) - 1.0) * math.sin(math.pi * e)
             self.set_orbit_state(
                 state["tgt"],
                 state["y0"] + (state["y1"] - state["y0"]) * e,
-                state["p0"] + (state["p1"] - state["p0"]) * e,
-                state["d0"] + (state["d1"] - state["d0"]) * e,
+                base_p,
+                base_d,
             )
             cx, cy = get_view3d_center_screen()
             self.move_mouse_toward((cx - 90 + 180 * e, cy - 20 + 40 * e), t, arc=0)
@@ -3692,6 +4040,8 @@ class DemoDirector:
         self.paused = False
         self.hud.paused = False
         self.hud.clear_ring()
+        self.hud.clear_callout()
+        self.hud.chapter_card = None
         self.hud.ripples.clear()
         exit_edit_mode()
         cleanup_temp_demo_modifiers()

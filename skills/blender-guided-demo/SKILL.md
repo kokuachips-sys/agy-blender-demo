@@ -13,7 +13,7 @@ description: >-
   Blender.
 ---
 
-# Blender Guided Demo (Plugin & Engine v0.30.1)
+# Blender Guided Demo (Plugin & Engine v0.31.0)
 
 Create a self-contained, single-folder, Windows-portable Blender guided modeling
 demo — from quick 12-step props to Ultra-Detail 80–120+ step multi-chapter
@@ -23,7 +23,7 @@ required to run).
 
 ## Skill Assets
 
-- Core engine (`v0.30.1`): [blender_demo_core.py](./scripts/blender_demo_core.py)
+- Core engine (`v0.31.0`): [blender_demo_core.py](./scripts/blender_demo_core.py)
 - PBR material library (`v0.5.1`): [blender_demo_materials.py](./scripts/blender_demo_materials.py)
 - Portable launcher: [Jalankan Demo.bat](./scripts/Jalankan%20Demo.bat)
 - Headless QA & subtitle runner: [run_headless_check.py](./scripts/run_headless_check.py)
@@ -31,7 +31,7 @@ required to run).
 - Headless glTF 2.0 (.glb) exporter: [export_glb.py](./scripts/export_glb.py)
 - Headless Cycles HQ hero renderer: [render_hq.py](./scripts/render_hq.py)
 - Headless 4-angle contact sheet thumbnail renderer: [render_sheet.py](./scripts/render_sheet.py)
-- Headless 360° Turntable MP4 video renderer (H.264 built-in): [render_turntable.py](./scripts/render_turntable.py)
+- Headless 360° Turntable & Cinematic Product Reel MP4 video renderer (H.264 built-in): [render_turntable.py](./scripts/render_turntable.py)
 - Geometry starter: [model_geometry_template.py](./templates/model_geometry_template.py)
 - Demo starter: [model_demo_template.py](./templates/model_demo_template.py)
 - UI calibration override example: [ui_calibration.example.json](./templates/ui_calibration.example.json)
@@ -49,8 +49,8 @@ Before authoring a demo, inspect `%USERPROFILE%\.gemini\config\agy-blender-demo.
 | **`high`** | 50–75 | 60–85 | 5–6 | 3–4× | 4 stages | Staged | ~3–4 min |
 | **`ultra`** | 80–120+ | 80–140 | 6–8 | 4–6× | 5–6 stages | 4-step staged | ~4.5–7 min |
 
-At runtime inside Blender, `blender_demo_core.py` (`v0.30.1`) automatically reads
-`speed`, `language` (`id` / `en`), `features.show_hud`, and `features.show_screencast` from
+At runtime inside Blender, `blender_demo_core.py` (`v0.31.0`) automatically reads
+`speed`, `language` (`id` / `en`), `cinema_style` (`auto` / `clean` / `moody` / `blueprint`), and `features` (`curved_cyclorama`, `living_camera`, `chapter_cards`, `part_callouts`, `show_hud`, `show_screencast`, etc.) from
 `agy-blender-demo.settings.json`, plus 3-tier UI calibration (`DEFAULT` ← global PC `~/.gemini/config/agy-blender-demo.ui_calibration.json` ← project-local `ui_calibration.json`), and supports `--export-srt` to output YouTube `.srt` subtitles & chapter timestamps!
 
 ## Workflow

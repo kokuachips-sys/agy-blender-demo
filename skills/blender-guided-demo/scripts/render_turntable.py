@@ -40,6 +40,8 @@ def _parse_args():
         "margin": 1.28,
         "pitch_deg": 22.0,
         "front_axis": None,
+        "mode": "turntable",
+        "mood": "auto",
     }
     for a in args[2:]:
         if a.startswith("--frames="):
@@ -79,6 +81,14 @@ def _parse_args():
             v = a.split("=", 1)[1].strip().upper()
             if v in ("-Y", "+Y", "+X", "-X"):
                 cfg["front_axis"] = v
+        elif a.startswith("--mode="):
+            v = a.split("=", 1)[1].strip().lower()
+            if v in ("turntable", "cinematic"):
+                cfg["mode"] = v
+        elif a.startswith("--mood="):
+            v = a.split("=", 1)[1].strip().lower()
+            if v in ("auto", "clean", "moody", "blueprint"):
+                cfg["mood"] = v
     return cfg
 
 
@@ -262,7 +272,19 @@ def main():
         if d_k > dist:
             dist = d_k
 
-    # Perluas & pusatkan Lantai_Studio selaras jarak orbit agar cakrawala tetap mulus
+    # Perluas & pusatkan Lantai_Studio selaras jarak orbit agar cakrawala tetap mulus (upgrade ke Infinity Cyclorama pada mode cinematic!)
+    is_cinematic = (cfg.get("mode") == "cinematic")
+    if is_cinematic:
+        model_col_c = bpy.data.collections.get("Model_Utama")
+        targets_c = model_col_c if model_col_c is not None else [
+            o for o in sc.objects
+            if o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META")
+            and not o.hide_render and not o.hide_viewport and not o.name.startswith("Lantai_Studio")
+        ]
+        studio_col_c = core.ensure_collection("Studio")
+        eff_mood_c = core.resolve_studio_mood(None if cfg.get("mood") == "auto" else cfg.get("mood"))
+        core.setup_studio_stage(targets_c, studio_col_c, stage="floor", front_axis=inferred_front, curved=True, mood=eff_mood_c, upgrade_curved=True)
+
     floor_obj = bpy.data.objects.get("Lantai_Studio")
     if floor_obj is not None and floor_obj.type == "MESH":
         bpy.context.view_layer.update()
@@ -272,6 +294,8 @@ def main():
             mult = want_w / cur_w
             floor_obj.scale.x *= mult
             floor_obj.scale.y *= mult
+            if len(floor_obj.data.polygons) > 8:
+                floor_obj.scale.z *= mult
         floor_obj.location.x = center.x
         floor_obj.location.y = center.y
         want_fz = (0.0 if abs(min_z) <= 0.02 else min_z) - (0.025 if interior_mode else 0.0)
@@ -285,7 +309,7 @@ def main():
     sc.collection.objects.link(pivot)
 
     cam_data = bpy.data.cameras.new("__Turntable_Cam__")
-    cam_data.lens = lens_mm
+    cam_data.lens = 58.0 if is_cinematic else lens_mm
     cam_data.clip_start = max(0.0002, min(0.05, dist * 0.002))
     cam_data.clip_end = max(1500.0, dist * 25.0)
     cam_obj = bpy.data.objects.new("__Turntable_Cam__", cam_data)
@@ -299,21 +323,17 @@ def main():
     cam_obj.rotation_euler = (-local_dir).to_track_quat("-Z", "Y").to_euler()
     sc.camera = cam_obj
 
-    # Keyframe rotasi Z linear: 1..N agar loop 360° mulus tanpa jeda
+    # Keyframe animasi kamera: Turntable datar 360° ATAU Cinematic Product Reel (low hero -> arc -> high crane -> seamless loop!)
     frames = cfg["frames"]
     sc.frame_start = 1
     sc.frame_end = frames
     sc.frame_step = 1
     sc.render.fps = cfg["fps"]
 
-    pivot.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
-    pivot.keyframe_insert(data_path="rotation_euler", index=2, frame=1)
-    pivot.rotation_euler = Euler((0.0, 0.0, math.tau * ((frames - 1) / float(frames))), "XYZ")
-    pivot.keyframe_insert(data_path="rotation_euler", index=2, frame=frames)
-
-    # Set interpolasi LINEAR agar kecepatan putar konstan (kompatibel Blender 4.x & 5.x layered actions)
-    if pivot.animation_data and pivot.animation_data.action:
-        act = pivot.animation_data.action
+    def _set_action_interp(obj_anim, interp="LINEAR"):
+        if not (obj_anim.animation_data and obj_anim.animation_data.action):
+            return
+        act = obj_anim.animation_data.action
         fcurves = getattr(act, "fcurves", None)
         if fcurves is None and hasattr(act, "layers"):
             fcurves = []
@@ -323,10 +343,48 @@ def main():
                         fcurves.extend(getattr(bag, "fcurves", []))
         for fc in (fcurves or []):
             for kp in fc.keyframe_points:
-                kp.interpolation = "LINEAR"
+                kp.interpolation = interp
+
+    if is_cinematic:
+        # Multi-shot sinematik mulus: Low-Angle Hero -> Side Rise -> High Crane -> Seamless 360° Loop
+        c_yaw0 = start_yaw - math.radians(18.0)
+        beats = [
+            (1, 0.0, 10.0, 0.90),
+            (max(2, int(round(frames * 0.30))), math.radians(95.0), 20.0, 0.94),
+            (max(3, int(round(frames * 0.65))), math.radians(235.0), 32.0, 1.04),
+            (frames, math.tau * ((frames - 1) / float(frames)), 10.0, 0.90),
+        ]
+        for fr, pyaw, pelev_deg, dmult in beats:
+            pivot.rotation_euler = Euler((0.0, 0.0, pyaw), "XYZ")
+            pivot.keyframe_insert(data_path="rotation_euler", index=2, frame=fr)
+            er = math.radians(pelev_deg)
+            dc = dist * dmult * (58.0 / 50.0)
+            hc = dc * math.cos(er)
+            cam_obj.location = Vector((math.sin(c_yaw0) * hc, -math.cos(c_yaw0) * hc, dc * math.sin(er)))
+            cam_obj.keyframe_insert(data_path="location", frame=fr)
+        _set_action_interp(pivot, "BEZIER")
+        _set_action_interp(cam_obj, "BEZIER")
+    else:
+        pivot.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+        pivot.keyframe_insert(data_path="rotation_euler", index=2, frame=1)
+        pivot.rotation_euler = Euler((0.0, 0.0, math.tau * ((frames - 1) / float(frames))), "XYZ")
+        pivot.keyframe_insert(data_path="rotation_euler", index=2, frame=frames)
+        _set_action_interp(pivot, "LINEAR")
 
     # Konfigurasi EEVEE cepat & tajam + FFmpeg H.264 MP4 bawaan Blender (normalkan perangkap border/VSE/DOF!)
     core.sanitize_render_scene(sc, cam_obj)
+    if is_cinematic:
+        # Pasang TRACK_TO & Depth-of-Field SETELAH sanitize_render_scene agar kamera selalu terkunci presisi + bokeh lembut!
+        tr = cam_obj.constraints.new(type="TRACK_TO")
+        tr.target = pivot
+        tr.track_axis = "TRACK_NEGATIVE_Z"
+        tr.up_axis = "UP_Y"
+        if hasattr(cam_data, "dof"):
+            cam_data.dof.use_dof = True
+            cam_data.dof.focus_object = pivot
+            cam_data.dof.aperture_fstop = 4.5
+        eff_mood_post = core.resolve_studio_mood(None if cfg.get("mood") == "auto" else cfg.get("mood"))
+        core.apply_studio_mood(sc, mood=eff_mood_post, floor_obj=floor_obj)
     sc.render.engine = "BLENDER_EEVEE"
     if hasattr(sc, "eevee") and hasattr(sc.eevee, "taa_render_samples"):
         sc.eevee.taa_render_samples = int(cfg["samples"])
@@ -364,7 +422,7 @@ def main():
 
     print(
         f"[TURNTABLE] OK | path={out_mp4} | bytes={size_bytes} | frames={frames} | "
-        f"fps={cfg['fps']} | res={cfg['res_x']}x{cfg['res_y']} | samples={cfg['samples']}",
+        f"fps={cfg['fps']} | res={cfg['res_x']}x{cfg['res_y']} | samples={cfg['samples']} | mode={cfg['mode']}",
         flush=True,
     )
 

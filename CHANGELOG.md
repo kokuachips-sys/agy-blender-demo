@@ -2,6 +2,29 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.31.0] — 2027-01-02
+
+### Added — Cinema Grade Edition (7 Upgrade Sinematik Studio, Kamera, Koreografi, HUD & Cinematic Product Reel)
+Mengangkat tampilan demo live dan hasil ekspor video menjadi kualitas showcase iklan komersial / YouTube / Reels:
+1. **360° Seamless Curved Infinity Cyclorama, AgX Studio Moods, & Light Dimmer Fade-In (`blender_demo_core.py` `v0.31.0`, `import_blend_to_demo.py`, `render_hq.py`):**
+   - `_create_curved_cyclorama_mesh()` membangun lantai mangkuk *infinity sweep* 360° mulus (624 poligon *smooth-shaded*, normal lantai ke `+Z` & dinding melengkung ke dalam) tanpa garis potong horizon dan tanpa menghalangi kamera dari seluruh sudut 360°.
+   - `resolve_studio_mood()` & `apply_studio_mood()` menyediakan 3 mood studio (`clean` — AgX Medium High Contrast, `moody` — showroom obsidian gelap dengan AgX High Contrast, `blueprint` — CAD biru teknis) yang otomatis terjaga di `sanitize_render_scene()` + memperbaiki *dynamic OCIO enum* `AgX` di Blender 5.3 (`blender_demo_core.py` & `render_hq.py`).
+   - `add_studio_stage_phase()` menganimasikan ekspansi skala cyclorama (`0.25 → 1.0`) serta *dimmer fade-in* lampu (`0.04× → 1.0×`) dengan pemulihan presisi `1.0×` di akhir fase.
+2. **Living Camera Micro-Drift & Hero Crane Orbit (`blender_demo_core.py` `v0.31.0`, `import_blend_to_demo.py`):**
+   - `_begin_living_drift()` & `_tick_living_drift()` memberi kamera dorongan *dolly/yaw* hidup yang halus sepanjang langkah rakit, edit mode, modifier ramp, dan uji mekanis (dapat dinonaktifkan lewat sakelar `features.living_camera`).
+   - `add_orbit_phase()` mendukung gelombang elevasi crane (`crane_pitch_wave`, dibatasi aman `[22°, 84°]`) dan nafas dolly (`dolly_zoom_ratio`) untuk `Showcase 360° Hero Crane`.
+3. **True Symmetrical Exploded-View Assembly (`per_obj_offsets`) (`blender_demo_core.py`, `import_blend_to_demo.py`):**
+   - `add_slide_assembly_phase()` menerima `per_obj_offsets` (dict objek/nama atau list, otomatis dikonversi ke ruang parent jika ber-parent), sehingga pasangan komponen kiri/kanan (roda, spion, jok, overfender, lengan) kini masuk bersamaan dari `-X` dan `+X` secara simetris (`G+X ↔ Sym-Explode`).
+4. **Cinematic Chapter Title Cards (`blender_demo_core.py`):**
+   - `ViewportHUD.show_chapter_card()` menampilkan kartu judul bab kaca *frosted* di atas-tengah dengan garis aksen melebar & transisi slide/fade saat `DemoDirector.add_chapter()` berpindah bab.
+5. **3D-Tracked Floating Part Callouts (`blender_demo_core.py`):**
+   - `ViewportHUD.set_callout_3d()` & `_draw_line()` menggambar pin label teknis 3D + *leader line* yang mengikuti posisi komponen aktif di viewport (ter-clamp aman di tepi layar) pada langkah rakit, edit mode, modifier ramp, studio, & uji mekanis.
+6. **Final Beauty Close-Up Montage (`import_blend_to_demo.py` `v0.13.0`):**
+   - Pada preset `High` / `Ultra` (saat `living_camera` aktif), sutradara otomatis menyisipkan 3 sorotan *beauty close-up* mulus (`add_camera_glide`, 0 perubahan `total_steps` `schema_version: 4`) sebelum masuk ke `360° Hero Crane Orbit`.
+7. **Cinematic Product Reel MP4 & Kontrol Studio (`render_turntable.py`, `settings.default.json`, `main.mjs`, `ui.html`):**
+   - `render_turntable.py` mendukung `--mode=cinematic --mood=auto|clean|moody|blueprint`: otomatis meng-upgrade lantai datar ke 360° curved cyclorama, memasang `TRACK_TO` pivot + Depth of Field (`f/4.5`) + lensa `58mm`, dan koreografi 4-beat `BEZIER` seamless loop (*Low-Angle Hero 10° → Side Rise 20° → High Crane 32° → Loop*).
+   - **Blender Demo Studio** menambahkan pemilih **Gaya Studio Sinematik** (`#cinemaSegment`), 4 sakelar fitur baru (`curved_cyclorama`, `living_camera`, `chapter_cards`, `part_callouts`), serta 3 preset **Cinematic Reel** (`16:9 HD`, `9:16 Shorts`, `1080p 30fps`) di tab Galeri.
+
 ## [0.30.1] — 2027-01-02
 
 ### Fixed & Hardened (4 Perbaikan Paritas Ekspor GLB, Restorasi Engine/Clip, Lightbox/Edit-Bab UI & Konsistensi Overwrite)
