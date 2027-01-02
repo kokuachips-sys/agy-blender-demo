@@ -2,6 +2,18 @@
 
 Semua perubahan penting pada **agy-blender-demo** dicatat di dokumen ini.
 
+## [0.29.0] — 2027-01-02
+
+### Added — Universal Cinematic Auto-Director (`import_blend_to_demo.py` `schema_version: 4`, `sidecars/blender_studio/main.mjs`)
+Meng-upgrade fitur **`+ Import Model 3D`** (`.blend`, `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl`) menjadi sutradara otomatis universal sehingga model 3D apa pun (mobil, furnitur, mecha, arsitektur, produk, karakter) otomatis mendapatkan koreografi sinematik setara demo custom Ultra-Detail sesuai preset aktif (`Low` / `Medium` / `High` / `Ultra`):
+1. **Material PBR Bertahap Cerdas (1–6 Tahap Nyata):** menginspeksi properti *Principled BSDF* (`Metallic`, `Roughness`, `Transmission`, `Alpha`, `Coat Weight`, `Emission Strength`, `surface_render_method`) plus pencocokan token batas-kata `_has_token()` untuk memisahkan pewarnaan secara otomatis ke hingga 6 tahap sinematik (*Cat Bodi Utama → Logam & Krom → Karet & Matte Gelap → Kaca & Transparan → Aksen & Detail → Lampu & Emisi*).
+2. **Multi-Bab Semantik Universal (3–6 Bab Otomatis):** model dengan ≥ 12 objek dalam 1 koleksi datar otomatis dikelompokkan berdasarkan anatomi & posisi spasial ke bab universal (*Dasar/Rangka → Roda/Kaki/Penggerak → Struktur/Bodi Utama → Interior/Kaca/Ergonomi → Detail/Trim/Aksesori → Pencahayaan/Lampu*), sementara koleksi pengguna yang sudah terstruktur rapi tetap dihormati.
+3. **Multi Edit Mode Hero (1–5 Langkah) + Close-Up Camera Glide:** memilih hingga 5 objek hero berbeda antar-bab (bergantian `EDGE`/`FACE`, dengan polyline kontur 3D & ambang seleksi lokal pra-verifikasi bebas error `empty_edit_selections`) yang didahului zoom kamera mulus (`add_camera_glide`).
+4. **Animasi `Modifier Ramp` Otomatis (Bevel / Solidify / Array / Screw):** mendeteksi modifier parametrik aktif pada objek non-rig/non-GN dan menganimasikannya secara bertahap (`add_modifier_ramp_phase`) hingga kembali persis ke nilai aslinya.
+5. **Uji Mekanis Otomatis (`ping_pong=True`):** mendeteksi komponen berotasi berporos pusat (roda/velg/rotor/stir dengan syarat pivot & filter anti-liner/ban-serep), laci geser (`drawer`/`laci`), dan panel berengsel tepi (`pintu`/`kap`/`sandaran` dengan filter anti-karet-seal/handle/kaca), lalu memutar/menggeser bolak-balik dan memulihkan transformasi 100% akurat.
+6. **Koreografi 3D Variatif (`Exploded-View` 3-Sumbu, `Mesh Build` Face-by-Face, & `Curve Tube`):** menggabungkan arah slide keluar sesuai zona X/Y/Z (dengan proteksi simetri kiri/kanan), animasi tumbuh `add_tubes_phase` pada kurva ber-bevel, serta `add_mesh_build_phase` face-by-face pada 1–2 komponen hero (`High`/`Ultra`).
+7. **Studio 4-Lampu Bertahap + `Focus Detail` + Sudut Kamera Dinamis Per-Bab:** membangun lantai studio, lampu Key, Fill, Rim, dan switch Rendered secara bertahap (`add_studio_stage_phase` pada `High`/`Ultra`), menyisipkan 1–2 langkah zoom inspeksi `add_focus_phase`, dan menyelaraskan `total_steps` secara eksak di `Edit Bab` Studio (`PUT /api/projects/plan`) meski bab diurutkan ulang.
+
 ## [0.28.0] — 2027-01-02
 
 ### Fixed & Hardened (3 Perbaikan Geometry Nodes Unrealized Instances, Universal Parent-Space `BONE`/`VERTEX`, & Pose Armature GLB)

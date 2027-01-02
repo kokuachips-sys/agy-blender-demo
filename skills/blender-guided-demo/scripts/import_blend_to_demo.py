@@ -2,17 +2,19 @@
 import_blend_to_demo.py — Konverter universal file .blend buatan sendiri menjadi proyek demo
 terpandu agy-blender-demo 100% portabel (berjalan penuh di background --background tanpa GUI!).
 
-Versi 0.10.0 — Universal .blend Importer & 10 Edge-Case Hardening:
+Versi 0.11.0 — Universal Cinematic Auto-Director & 10 Edge-Case Hardening (v0.29.0):
   1. Auto-Pack Tekstur Eksternal & Localize Library: cegah model berubah pink magenta saat portabel.
   2. Preservasi Parent EMPTY & ARMATURE: bake transform Empty GLB/FBX & pertahankan pose karakter rigged.
   3. Single Joined Mesh Auto-Split / Face-by-Face Mesh Build: pecah bagian loose/material atau pakai DemoBuild.
   4. Auto-Center XY + Auto-Ground Z + Scale-Invariant Floor Filter + Auto Viewport Clip (mm s/d ratusan meter).
   5. Multi-Material & OBJECT-Link Slot Preservation (tanpa merusak poly.material_index) + Scale Negatif aman.
-  6. Collection Instance Realization & Geometry Nodes Safety (hindari Edit Mode pada placeholder GN).
+  6. Collection Instance Realization & Geometry Nodes Safety (termasuk unrealized Instance-on-Points).
   7. Netralisasi Keyframe Action, Locked Transforms, & Constraint Pengunci sambil menjaga pose saat ini.
-  8. Safe Edit-Mode Polycount Cap (<= 25k poly) + Auto Subsurf Preview agar bebas lag/freeze.
+  8. Safe Multi-Stage Edit Mode (1x–5x sesuai preset, <= 25k poly, kontur sweep_pts & seleksi terverifikasi).
   9. Mode Interior / Cutaway (--interior=1): sembunyikan plafon/atap saat showcase & pertahankan lampu ruangan.
- 10. Auto-Deteksi Arah Depan (--front=auto): baca posisi kamera asli .blend atau semantik bagian depan/belakang.
+ 10. Auto-Director Sinematik Universal: Bab semantik otomatis, Exploded-View 3D slide per zona, Curve Tube
+     growth, Hero Shell Mesh Build, Modifier Ramp live, Uji Gerak Mekanis aman (ping_pong), Material PBR
+     bertahap 1–6 tahap dari inspeksi BSDF, Focus Zoom, & Studio Bertahap 4-Lampu (High/Ultra).
 
 Pemakaian:
   blender --background --factory-startup --gpu-backend opengl --python import_blend_to_demo.py -- \
@@ -40,9 +42,16 @@ import blender_demo_materials as matlib
 
 PRESET_TARGET_STEPS = {
     "low": 16,
-    "medium": 32,
-    "high": 58,
-    "ultra": 88,
+    "medium": 34,
+    "high": 62,
+    "ultra": 96,
+}
+
+_PRESET_CINEMATIC_CAPS = {
+    "low":    {"edits": 1, "ramps": 0, "mechs": 0, "focus": 0, "mesh_builds": 0, "mat_stages": 1, "staged_studio": False},
+    "medium": {"edits": 2, "ramps": 1, "mechs": 1, "focus": 0, "mesh_builds": 0, "mat_stages": 3, "staged_studio": False},
+    "high":   {"edits": 3, "ramps": 2, "mechs": 1, "focus": 1, "mesh_builds": 1, "mat_stages": 4, "staged_studio": True},
+    "ultra":  {"edits": 5, "ramps": 3, "mechs": 2, "focus": 2, "mesh_builds": 2, "mat_stages": 6, "staged_studio": True},
 }
 
 # Kata kunci koleksi non-model (JANGAN blokir 'lighting' atau nama produk seperti 'Camera_Body' / 'Main_Stage'!)
@@ -168,6 +177,441 @@ def _material_is_emissive(mat):
             if st is not None and (st.is_linked or float(st.default_value) > 0.5):
                 return True
     return False
+
+
+def _has_token(text, tokens):
+    """Cocokkan kata/fragmen token secara akurat tanpa salah tangkap substring pendek (mis. 'ban' != 'bantal', 'kap' != 'kapasitor')."""
+    parts = [p for p in re.split(r"[^a-z0-9]+", str(text or "").lower()) if p]
+    low = str(text or "").lower()
+    for tok in tokens:
+        t = tok.lower()
+        if len(t) <= 3:
+            if t in parts:
+                return True
+        else:
+            if t in low:
+                return True
+    return False
+
+
+def _classify_material_category(obj_name, mats, is_emissive):
+    """Klasifikasikan kategori PBR objek dari inspeksi Principled BSDF asli & semantik nama untuk reveal 1-6 tahap."""
+    if is_emissive:
+        return "emissive"
+    low_all = (str(obj_name or "") + " " + " ".join(m.name for m in mats if m is not None)).lower()
+    is_glass = False
+    is_metal = False
+    is_coat_body = False
+    is_matte_dark = False
+    for m in mats:
+        if m is None:
+            continue
+        if getattr(m, "surface_render_method", "") == "BLENDED":
+            is_glass = True
+        nt = getattr(m, "node_tree", None)
+        if nt is None:
+            continue
+        bsdf = core.find_node_by_type(nt, "Principled BSDF", "BSDF_PRINCIPLED")
+        if bsdf is None:
+            continue
+        try:
+            tr_in = bsdf.inputs.get("Transmission Weight") or bsdf.inputs.get("Transmission")
+            al_in = bsdf.inputs.get("Alpha")
+            mt_in = bsdf.inputs.get("Metallic")
+            rg_in = bsdf.inputs.get("Roughness")
+            ct_in = bsdf.inputs.get("Coat Weight") or bsdf.inputs.get("Clearcoat")
+            bc_in = bsdf.inputs.get("Base Color")
+            if (tr_in is not None and float(tr_in.default_value) > 0.20) or (al_in is not None and not al_in.is_linked and float(al_in.default_value) < 0.92):
+                is_glass = True
+            if mt_in is not None and float(mt_in.default_value) >= 0.50:
+                is_metal = True
+            if ct_in is not None and float(ct_in.default_value) >= 0.30 and not is_metal:
+                is_coat_body = True
+            if rg_in is not None and float(rg_in.default_value) >= 0.62 and not is_metal:
+                if bc_in is not None and not bc_in.is_linked:
+                    col = bc_in.default_value
+                    lum = 0.2126 * float(col[0]) + 0.7152 * float(col[1]) + 0.0722 * float(col[2])
+                    if lum <= 0.14:
+                        is_matte_dark = True
+        except Exception:
+            pass
+
+    if is_glass or _has_token(low_all, ("glass", "kaca", "window", "jendela", "windshield", "lens", "lensa", "visor", "crystal", "acrylic")):
+        return "glass"
+    if _has_token(low_all, ("tire", "tyre", "ban", "rubber", "karet", "tread", "caster", "gasket")):
+        return "rubber_dark"
+    if is_metal or _has_token(low_all, ("metal", "steel", "baja", "chrome", "krom", "alum", "brass", "copper", "iron", "besi", "alloy", "velg", "rim", "exhaust", "knalpot", "chassis", "sasis", "axle", "gardan", "spring", "shock", "bolt", "baut")):
+        return "metal"
+    if is_coat_body or _has_token(low_all, ("body", "bodi", "paint", "cat", "cabin", "kabin", "hood", "kap", "door", "pintu", "roof", "atap", "seat", "jok", "dudukan", "sandaran", "backrest", "leather", "kulit", "fabric", "kain", "wood", "kayu", "wall", "dinding", "hull", "shell", "armor", "fender", "tabletop")):
+        return "body"
+    if is_matte_dark or _has_token(low_all, ("bumper", "grille", "grill", "plastic", "plastik", "trim", "matte", "hitam", "dark")):
+        return "rubber_dark"
+    return "detail"
+
+
+def _semantic_chapter_bucket(rec, all_min_z, all_z_span):
+    """Kelompokkan objek ke bab perakitan logis (bawah -> roda -> bodi -> interior/kaca -> detail -> lampu) bila koleksi tunggal."""
+    low = rec["name"].lower()
+    if rec.get("is_emissive") or _has_token(low, ("headlight", "taillight", "fog", "lamp", "lampu", "led", "rgb", "neon", "beacon", "sein", "signal", "glow")):
+        return 5
+    if _has_token(low, ("wheel", "roda", "tire", "tyre", "ban", "rim", "velg", "hub", "brake", "rem", "caster", "track", "tread")):
+        return 1
+    if _has_token(low, ("chassis", "sasis", "frame", "rangka", "base", "alas", "kaki", "foot", "leg", "axle", "gardan", "suspens", "spring", "shock", "floor", "lantai", "foundation", "skid", "piston", "hydraul", "gas_lift")):
+        return 0
+    if _has_token(low, ("glass", "kaca", "window", "jendela", "windshield", "interior", "dash", "steer", "setir", "console", "pillow", "bantal", "cushion", "armrest", "sandaran_tangan", "bolster", "screen", "layar")):
+        return 3
+    if _has_token(low, ("grille", "grill", "mirror", "spion", "handle", "wiper", "rack", "ladder", "tangga", "snorkel", "antenna", "antena", "exhaust", "knalpot", "plate", "plat", "badge", "logo", "emblem", "trim", "bolt", "baut", "screw", "rivet", "hinge", "engsel", "pipe", "pipa", "cable", "kabel", "knob", "button", "switch", "spare", "strap")):
+        return 4
+    if _has_token(low, ("body", "bodi", "cabin", "kabin", "shell", "hull", "wall", "dinding", "hood", "kap", "fender", "door", "pintu", "roof", "atap", "pillar", "pilar", "bumper", "trunk", "tailgate", "panel", "torso", "chest", "head", "arm", "backrest", "sandaran", "seat", "dudukan", "jok", "tabletop", "meja")):
+        return 2
+    # Fallback berbasis elevasi Z relatif agar model tanpa nama semantik tetap mengalir rapi dari bawah ke atas
+    rel_z = (rec["center"][2] - all_min_z) / max(1e-4, all_z_span)
+    if rel_z < 0.28:
+        return 0
+    if rel_z < 0.72:
+        return 2
+    return 4
+
+
+_SEMANTIC_CHAPTER_TITLES = {
+    0: ("Dasar, Rangka & Sasis", "Base, Frame & Chassis"),
+    1: ("Roda, Kaki & Penggerak", "Wheels, Casters & Drive"),
+    2: ("Struktur & Bodi Utama", "Main Body & Structure"),
+    3: ("Interior, Kaca & Ergonomi", "Interior, Glass & Cockpit"),
+    4: ("Detail, Trim & Aksesori", "Details, Trim & Hardware"),
+    5: ("Pencahayaan, Lampu & Emisi", "Lighting, Lamps & Emissives"),
+}
+
+
+def _build_material_groups(records, preset):
+    """Susun 1–6 tahap penerapan material PBR berdasarkan sifat shader BSDF asli & preset aktif."""
+    cap = _PRESET_CINEMATIC_CAPS.get(preset, _PRESET_CINEMATIC_CAPS["medium"])["mat_stages"]
+    all_names = [r["name"] for r in records]
+    if cap <= 1 or len(records) < 4:
+        return [{
+            "label_id": "Material Preview: terapkan seluruh material PBR asli",
+            "label_en": "Material Preview: apply all original PBR materials",
+            "names": all_names,
+        }]
+
+    by_cat = {k: [] for k in ("body", "metal", "rubber_dark", "glass", "detail", "emissive")}
+    for r in records:
+        cat = r.get("mat_cat", "detail")
+        by_cat.setdefault(cat, []).append(r["name"])
+
+    cat_meta = {
+        "body": ("cat bodi utama & permukaan primer", "main body paint & primary surfaces"),
+        "metal": ("material logam, sasis, krom & komponen mekanikal", "metal, chassis, chrome & mechanical parts"),
+        "rubber_dark": ("material karet, ban & plastik matte bertekstur", "rubber, tires & textured matte plastics"),
+        "glass": ("material kaca transparan, jendela & lensa", "transparent glass, windows & lenses"),
+        "detail": ("material detail, trim & aksesoris pelengkap", "detail, trim & finishing accessories"),
+        "emissive": ("material emisi lampu LED, layar & aksen cahaya", "glowing LED, screen & emissive accents"),
+    }
+
+    ordered_non_empty = [c for c in ("body", "metal", "rubber_dark", "glass", "detail", "emissive") if by_cat[c]]
+    if len(ordered_non_empty) == 1:
+        # Jika semua objek masuk 1 kategori (mis. semua plastik/metal), bagi rapi secara struktural bila >= 10 objek & preset high/ultra
+        if cap >= 3 and len(all_names) >= 10:
+            mid = len(all_names) // 2
+            return [
+                {"label_id": "Material Preview: terapkan material struktur utama", "label_en": "Material Preview: apply primary structural materials", "names": all_names[:mid]},
+                {"label_id": "Terapkan material detail & komponen pelengkap", "label_en": "Apply detail & finishing component materials", "names": all_names[mid:]},
+            ]
+        return [{
+            "label_id": "Material Preview: terapkan seluruh material PBR asli",
+            "label_en": "Material Preview: apply all original PBR materials",
+            "names": all_names,
+        }]
+
+    # Gabungkan kategori minor bila jumlah kategori non-kosong melebihi target preset
+    groups_raw = [(c, list(by_cat[c])) for c in ordered_non_empty]
+    while len(groups_raw) > cap:
+        # Jaga agar 'emissive' & 'body' tidak hilang saat merging; gabung kategori terkecil ke tetangganya
+        merge_candidates = [i for i, (c, _) in enumerate(groups_raw) if c != "emissive"]
+        if len(merge_candidates) < 2:
+            break
+        smallest_i = min(merge_candidates[1:], key=lambda idx: len(groups_raw[idx][1]))
+        prev_i = merge_candidates[merge_candidates.index(smallest_i) - 1]
+        c_prev, n_prev = groups_raw[prev_i]
+        _, n_cur = groups_raw[smallest_i]
+        groups_raw[prev_i] = (c_prev, n_prev + n_cur)
+        groups_raw.pop(smallest_i)
+
+    result = []
+    for gi, (cat, nms) in enumerate(groups_raw):
+        lid, len_ = cat_meta.get(cat, ("material komponen", "component materials"))
+        if gi == 0:
+            label_id = f"Material Preview: terapkan {lid}"
+            label_en = f"Material Preview: apply {len_}"
+        elif cat == "emissive":
+            label_id = f"Nyalakan {lid}"
+            label_en = f"Activate {len_}"
+        else:
+            label_id = f"Terapkan {lid}"
+            label_en = f"Apply {len_}"
+        result.append({"label_id": label_id, "label_en": label_en, "names": nms})
+    return result
+
+
+def _compute_edit_hero_spec(obj, rec, idx_edit):
+    """Susun metadata Edit Mode hero yang 100% aman (kontur sweep_pts + verifikasi seleksi non-kosong di mesh asli)."""
+    c = Vector(rec["center"])
+    s = Vector(rec["size"])
+    hx, hy, hz = max(0.01, s.x * 0.42), max(0.01, s.y * 0.42), max(0.01, s.z * 0.35)
+    sweep_pts = [
+        [round(c.x - hx, 4), round(c.y - hy, 4), round(c.z + hz, 4)],
+        [round(c.x + hx, 4), round(c.y - hy, 4), round(c.z + hz, 4)],
+        [round(c.x + hx, 4), round(c.y + hy, 4), round(c.z, 4)],
+        [round(c.x - hx, 4), round(c.y + hy, 4), round(c.z + hz, 4)],
+    ]
+    sel_mode = "EDGE" if (idx_edit % 2 == 0) else "FACE"
+    select_z_min = None
+    me = getattr(obj, "data", None)
+    if obj is not None and obj.type == "MESH" and me is not None and len(me.vertices) >= 8:
+        zs = [v.co.z for v in me.vertices]
+        z_lo, z_hi = min(zs), max(zs)
+        if z_hi - z_lo > 1e-4:
+            z_cut = z_lo + (z_hi - z_lo) * 0.46
+            if sel_mode == "EDGE" and len(me.edges) >= 6:
+                hits = sum(
+                    1 for e in me.edges
+                    if me.vertices[e.vertices[0]].co.z >= z_cut and me.vertices[e.vertices[1]].co.z >= z_cut
+                )
+                if 2 <= hits < len(me.edges):
+                    select_z_min = round(z_cut - 1e-5, 5)
+            elif sel_mode == "FACE" and len(me.polygons) >= 4:
+                hits = sum(1 for p in me.polygons if p.center.z >= z_cut)
+                if 1 <= hits < len(me.polygons):
+                    select_z_min = round(z_cut - 1e-5, 5)
+    return {
+        "name": rec["name"],
+        "select_mode": sel_mode,
+        "select_z_min": select_z_min,
+        "sweep_pts": sweep_pts,
+        "center": [round(c.x, 4), round(c.y, 4), round(c.z, 4)],
+        "radius": round(max(0.02, s.length * 0.5), 4),
+    }
+
+
+def _detect_modifier_ramps(records, max_ramps):
+    """Deteksi modifier aktif aman (Bevel/Solidify/Array/Screw) pada objek MESH non-rigged untuk animasi Modifier Ramp live."""
+    if max_ramps <= 0:
+        return []
+    candidates = []
+    for r in records:
+        if r["type"] != "MESH" or r["is_rigged"] or r["has_geo_nodes"] or r["polys"] > _HERO_EDIT_MAX_POLYS:
+            continue
+        o = bpy.data.objects.get(r["name"])
+        if o is None:
+            continue
+        for mod in o.modifiers:
+            if not getattr(mod, "show_viewport", True):
+                continue
+            spec = None
+            if mod.type == "BEVEL" and float(getattr(mod, "width", 0.0)) > 1e-4:
+                v1 = float(mod.width)
+                spec = (0, "Bevel", "width", round(v1 * 0.08, 6), round(v1, 6), False)
+            elif mod.type == "SOLIDIFY" and abs(float(getattr(mod, "thickness", 0.0))) > 1e-4:
+                v1 = float(mod.thickness)
+                spec = (1, "Solidify", "thickness", round(v1 * 0.08, 6), round(v1, 6), False)
+            elif mod.type == "ARRAY" and getattr(mod, "fit_type", "FIXED_COUNT") == "FIXED_COUNT" and int(getattr(mod, "count", 1)) >= 2:
+                v1 = int(mod.count)
+                spec = (2, "Array", "count", 1, v1, True)
+            elif mod.type == "SCREW" and abs(float(getattr(mod, "angle", 0.0))) > 0.25:
+                v1 = float(mod.angle)
+                spec = (3, "Screw", "angle", round(v1 * 0.12, 5), round(v1, 5), False)
+            if spec is not None:
+                c = Vector(r["center"])
+                s = Vector(r["size"])
+                hx, hy = max(0.01, s.x * 0.4), max(0.01, s.y * 0.4)
+                sweep = [
+                    [round(c.x - hx, 4), round(c.y - hy, 4), round(c.z, 4)],
+                    [round(c.x + hx, 4), round(c.y + hy, 4), round(c.z + s.z * 0.25, 4)],
+                ]
+                candidates.append((
+                    spec[0],
+                    -r["volume"],
+                    {
+                        "name": r["name"],
+                        "mod_name": mod.name,
+                        "label": spec[1],
+                        "prop": spec[2],
+                        "v0": spec[3],
+                        "v1": spec[4],
+                        "is_int": spec[5],
+                        "sweep_pts": sweep,
+                    },
+                ))
+                break  # maksimal 1 modifier per objek agar rapi
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in candidates[:max_ramps]]
+
+
+def _detect_mechanical_tests(records, front_axis, max_tests):
+    """Deteksi otomatis part mekanis yang aman diuji gerak ping-pong (roda/kipas berporos sentral, laci, atau engsel)."""
+    if max_tests <= 0:
+        return []
+    tests = []
+    rot_tokens = ("wheel", "roda", "tire", "tyre", "ban", "rim", "velg", "propeller", "rotor", "fan", "kipas", "gear", "turntable", "turret", "steering", "setir")
+    rot_exclude = ("liner", "arch", "fender", "cover", "well", "guard", "spare", "mudflap", "spakbor", "kolong")
+    drawer_tokens = ("drawer", "laci")
+    hinge_tokens = ("door", "pintu", "hood", "kap", "tailgate", "backrest", "sandaran", "lid", "tutup")
+    hinge_exclude = ("seal", "gasket", "celah", "gap", "frame", "bingkai", "handle", "gagang", "trim", "kaca", "glass", "window", "cover", "liner", "strap", "engsel", "hinge", "bolster", "sandaran_tangan")
+
+    # 1. Cari kelompok part berputar yang origin-nya benar-benar di pusat poros (anti mengayun mengelilingi world 0,0,0!)
+    rot_buckets = {}
+    for r in records:
+        if r["is_rigged"] or r["has_geo_nodes"]:
+            continue
+        low = r["name"].lower()
+        if not _has_token(low, rot_tokens) or _has_token(low, rot_exclude):
+            continue
+        o = bpy.data.objects.get(r["name"])
+        if o is None or o.parent is not None:
+            continue
+        cen = Vector(r["center"])
+        diag = max(0.02, float(r["diag"]))
+        piv_dist = (o.matrix_world.translation - cen).length
+        if piv_dist > diag * 0.22:
+            continue
+        # Deteksi sumbu poros terpendek dari ukuran bounding box
+        sx_o, sy_o, sz_o = r["size"]
+        if sx_o <= sy_o * 0.80 and sx_o <= sz_o * 0.80:
+            axis_tag, rot_deg = "X", [45.0, 0.0, 0.0]
+        elif sy_o <= sx_o * 0.80 and sy_o <= sz_o * 0.80:
+            axis_tag, rot_deg = "Y", [0.0, 45.0, 0.0]
+        else:
+            axis_tag, rot_deg = "Z", [0.0, 0.0, 50.0]
+        kind = "wheel" if any(k in low for k in ("wheel", "roda", "tire", "tyre", "ban", "rim", "velg")) else ("steering" if any(k in low for k in ("steering", "setir")) else "rotor")
+        rot_buckets.setdefault((kind, axis_tag), []).append((r, rot_deg))
+
+    if rot_buckets:
+        best_key = max(rot_buckets.keys(), key=lambda k: (len(rot_buckets[k]), sum(x[0]["volume"] for x in rot_buckets[k])))
+        items = rot_buckets[best_key][:8]
+        kind = best_key[0]
+        rot_deg = items[0][1]
+        names = [x[0]["name"] for x in items]
+        avg_c = [round(sum(x[0]["center"][i] for x in items) / len(items), 4) for i in range(3)]
+        if kind == "wheel":
+            lid, len_ = "Uji gerak mekanis: putar rakitan roda & ban", "Mechanical test: rotate wheel & tire assembly"
+        elif kind == "steering":
+            lid, len_ = "Uji gerak mekanis: putar kemudi / setir", "Mechanical test: steer wheel rotation"
+        else:
+            lid, len_ = "Uji gerak mekanis: rotasi poros komponen", "Mechanical test: spin rotor/component axis"
+        tests.append({
+            "names": names,
+            "rot_delta_deg": rot_deg,
+            "loc_delta": [0.0, 0.0, 0.0],
+            "center": avg_c,
+            "label_id": lid,
+            "label_en": len_,
+        })
+
+    if len(tests) >= max_tests:
+        return tests[:max_tests]
+
+    # 2. Cari laci geser (aman terlepas dari posisi origin!) atau engsel pintu/sandaran ber-origin tepi
+    fwd_map = {"-Y": (0.0, -1.0, 0.0), "+Y": (0.0, 1.0, 0.0), "+X": (1.0, 0.0, 0.0), "-X": (-1.0, 0.0, 0.0)}
+    fwd = Vector(fwd_map.get(front_axis, (0.0, -1.0, 0.0)))
+    for r in records:
+        if r["is_rigged"] or r["has_geo_nodes"]:
+            continue
+        low = r["name"].lower()
+        o = bpy.data.objects.get(r["name"])
+        if o is None or o.parent is not None:
+            continue
+        if _has_token(low, drawer_tokens):
+            dist_slide = round(min(0.24, max(0.03, r["diag"] * 0.25)), 4)
+            tests.append({
+                "names": [r["name"]],
+                "rot_delta_deg": [0.0, 0.0, 0.0],
+                "loc_delta": [round(fwd.x * dist_slide, 4), round(fwd.y * dist_slide, 4), 0.0],
+                "center": r["center"],
+                "label_id": f"Uji gerak mekanis: buka-tutup {r['name'].replace('_', ' ')}",
+                "label_en": f"Mechanical test: slide {r['name'].replace('_', ' ')}",
+            })
+            break
+        if _has_token(low, hinge_tokens) and not _has_token(low, hinge_exclude):
+            cen = Vector(r["center"])
+            diag = max(0.02, float(r["diag"]))
+            piv_dist = (o.matrix_world.translation - cen).length
+            if diag * 0.08 <= piv_dist <= diag * 0.60:
+                rot_d = [16.0, 0.0, 0.0] if _has_token(low, ("hood", "kap", "tailgate", "backrest", "sandaran", "lid", "tutup")) else [0.0, 0.0, 22.0]
+                tests.append({
+                    "names": [r["name"]],
+                    "rot_delta_deg": rot_d,
+                    "loc_delta": [0.0, 0.0, 0.0],
+                    "center": r["center"],
+                    "label_id": f"Uji gerak mekanis: buka-tutup {r['name'].replace('_', ' ')}",
+                    "label_en": f"Mechanical test: hinge preview on {r['name'].replace('_', ' ')}",
+                })
+                break
+
+    return tests[:max_tests]
+
+
+def _compute_obj_hints(records, cx, cy, cz, sx, sy, sz, radius, preset):
+    """Hitung petunjuk animasi eksplosif 3D per objek (arah slide zona, kurva bevel endpoints, & hero shell Mesh Build)."""
+    slide_d = max(0.015, min(1.35, radius * 0.28))
+    cap_mb = _PRESET_CINEMATIC_CAPS.get(preset, _PRESET_CINEMATIC_CAPS["medium"])["mesh_builds"]
+    mb_names = set()
+    if cap_mb > 0 and len(records) >= 6:
+        mb_pool = [
+            r for r in records
+            if r["type"] == "MESH"
+            and not r["is_rigged"]
+            and not r["has_geo_nodes"]
+            and not r["is_emissive"]
+            and 40 <= r["polys"] <= 18000
+        ]
+        mb_pool.sort(key=lambda r: (-r["volume"], -r["polys"]))
+        mb_names = {r["name"] for r in mb_pool[:cap_mb]}
+
+    hints = {}
+    for r in records:
+        ox, oy, oz = r["center"]
+        nx = (ox - cx) / max(1e-4, sx * 0.5)
+        ny = (oy - cy) / max(1e-4, sy * 0.5)
+        if abs(nx) >= 0.52 and abs(nx) >= abs(ny) * 1.10:
+            slide = [round(math.copysign(slide_d, nx), 4), 0.0, round(slide_d * 0.12, 4)]
+            slide_axis = "X"
+        elif abs(ny) >= 0.58 and abs(ny) >= abs(nx) * 1.10:
+            slide = [0.0, round(math.copysign(slide_d, ny), 4), round(slide_d * 0.12, 4)]
+            slide_axis = "Y"
+        else:
+            slide = [0.0, 0.0, round(slide_d, 4)]
+            slide_axis = "Z"
+
+        h = {
+            "slide": slide,
+            "slide_axis": slide_axis,
+            "center": [round(ox, 4), round(oy, 4), round(oz, 4)],
+            "nx": round(nx, 3),
+        }
+        if r["name"] in mb_names:
+            h["mesh_build"] = True
+
+        # Deteksi CURVE bertubuh (bevel_depth / bevel_object / extrude) untuk animasi tumbuh pipa/kabel otomatis!
+        o = bpy.data.objects.get(r["name"])
+        if o is not None and o.type == "CURVE" and not r["is_rigged"] and not r["has_geo_nodes"] and o.data is not None:
+            has_thick = (
+                float(getattr(o.data, "bevel_depth", 0.0) or 0.0) > 1e-5
+                or getattr(o.data, "bevel_object", None) is not None
+                or float(getattr(o.data, "extrude", 0.0) or 0.0) > 1e-5
+            )
+            if has_thick and len(o.data.splines) > 0:
+                sp0 = o.data.splines[0]
+                mw = o.matrix_world
+                if sp0.type == "BEZIER" and len(sp0.bezier_points) >= 2:
+                    p0 = mw @ sp0.bezier_points[0].co
+                    p1 = mw @ sp0.bezier_points[-1].co
+                    h["curve_pts"] = [[round(p0.x, 4), round(p0.y, 4), round(p0.z, 4)], [round(p1.x, 4), round(p1.y, 4), round(p1.z, 4)]]
+                elif len(sp0.points) >= 2:
+                    p0 = mw @ Vector(sp0.points[0].co[:3])
+                    p1 = mw @ Vector(sp0.points[-1].co[:3])
+                    h["curve_pts"] = [[round(p0.x, 4), round(p0.y, 4), round(p0.z, 4)], [round(p1.x, 4), round(p1.y, 4), round(p1.z, 4)]]
+        hints[r["name"]] = h
+    return hints
 
 
 def _object_world_bbox(obj):
@@ -1045,6 +1489,7 @@ def _inspect_and_prepare_source_blend(cfg):
         mat_names = [m.name for m in mats]
         low_nm = obj.name.lower()
         is_emissive = any(_material_is_emissive(m) for m in mats) or any(tok in low_nm for tok in _EMISSIVE_NAME_TOKENS)
+        mat_cat = _classify_material_category(obj.name, mats, is_emissive)
 
         raw_records.append({
             "name": obj.name,
@@ -1061,6 +1506,7 @@ def _inspect_and_prepare_source_blend(cfg):
             "diag": float(sz.length),
             "polys": int(np_),
             "materials": mat_names,
+            "mat_cat": mat_cat,
             "is_emissive": bool(is_emissive),
             "has_geo_nodes": bool(has_gn),
             "is_rigged": bool(is_rigged),
@@ -1291,26 +1737,60 @@ def _inspect_and_prepare_source_blend(cfg):
         flush=True,
     )
 
-    # Susun Bab & Langkah sesuai preset dan mode urutan
+    # Susun Bab, Material PBR Bertahap, Edit Mode Multi-Hero, Modifier Ramp, Uji Mekanis, & Studio Bertahap
     unique_cols = []
     for r in records:
         if r["collection"] not in unique_cols:
             unique_cols.append(r["collection"])
 
     order = cfg["order"]
-    use_collection_chapters = (order == "collection") or (order == "smart" and len(unique_cols) >= 2)
     preset = cfg["preset"]
+    caps = _PRESET_CINEMATIC_CAPS.get(preset, _PRESET_CINEMATIC_CAPS["medium"])
+    use_collection_chapters = (order == "collection") or (order == "smart" and len(unique_cols) >= 2)
     include_wire = preset in ("high", "ultra")
+    staged_studio = bool(caps["staged_studio"]) and len(records) >= 4
     emissive_count = sum(1 for r in records if r["is_emissive"])
 
-    mat_stages = 1
-    if preset in ("high", "ultra") and len(records) >= 12:
-        mat_stages = 3 if emissive_count >= 3 else 2
-    elif preset == "medium" and emissive_count >= 3:
-        mat_stages = 2
+    # Case 8: Pool hero_mesh struktural aman (non-emissive, non-GN, bukan bidang tipis, & <= 25.000 poligon anti-freeze!)
+    min_h_hero = max(0.005, sz * 0.02)
+    safe_mesh_recs = [
+        r for r in records
+        if r["type"] == "MESH"
+        and not r["is_emissive"]
+        and not r["has_geo_nodes"]
+        and r["name"] not in cutaway_set
+        and r["size"][2] > min_h_hero
+        and r["polys"] <= _HERO_EDIT_MAX_POLYS
+    ]
+    non_rig_safe = [r for r in safe_mesh_recs if not r["is_rigged"]]
+    pool_hero = non_rig_safe or safe_mesh_recs
+    if not pool_hero:
+        pool_hero = [r for r in records if r["type"] == "MESH" and not r["has_geo_nodes"] and r["polys"] <= _HERO_EDIT_MAX_POLYS]
+    pool_hero_by_name = {r["name"]: r for r in pool_hero}
 
-    target_total = PRESET_TARGET_STEPS.get(preset, 32)
-    fixed_steps = 2 + 1 + (1 if include_wire else 0) + mat_stages + 1 + 1
+    # Hitung material groups, modifier ramps, mechanical tests, & obj hints SEBELUM membudget langkah bab
+    material_groups = _build_material_groups(records, preset)
+    modifier_ramps = _detect_modifier_ramps(records, caps["ramps"])
+    mechanical_tests = _detect_mechanical_tests(records, front_axis, caps["mechs"])
+    obj_hints = _compute_obj_hints(records, cx, cy, cz, sx, sy, sz, radius, preset)
+
+    # Case 3: Jika tetap 1-3 objek utuh (sculpt / single-skin character), pakai face-by-face Mesh Build!
+    single_mesh_build = (len(records) <= 3 and any(r["type"] == "MESH" and not r["has_geo_nodes"] for r in records))
+
+    est_edits = min(caps["edits"], len(pool_hero))
+    est_focus = caps["focus"] if len(records) >= 12 else 0
+    target_total = PRESET_TARGET_STEPS.get(preset, 34)
+    fixed_steps = (
+        2
+        + est_edits
+        + len(modifier_ramps)
+        + len(mechanical_tests)
+        + est_focus
+        + (1 if include_wire else 0)
+        + len(material_groups)
+        + (5 if staged_studio else 1)
+        + 1
+    )
     max_build_steps = max(1, min(len(records), target_total - fixed_steps))
 
     chapters = []
@@ -1347,6 +1827,38 @@ def _inspect_and_prepare_source_blend(cfg):
                 "title": _clean_col_title(cname),
                 "groups": [[it["name"] for it in ch] for ch in chunks],
             })
+    elif order == "smart" and len(records) >= 12 and preset in ("medium", "high", "ultra"):
+        # Auto-Director Semantik: bagi koleksi tunggal (mis. Model_Utama) menjadi bab perakitan logis seperti demo kustom!
+        all_min_z_sh = min(r["min_z"] for r in records)
+        all_max_z_sh = max(r["max_z"] for r in records)
+        z_span_sh = max(1e-4, all_max_z_sh - all_min_z_sh)
+        by_bkt = {}
+        for r in records:
+            bk = _semantic_chapter_bucket(r, all_min_z_sh, z_span_sh)
+            by_bkt.setdefault(bk, []).append(r)
+        ordered_bkts = sorted(by_bkt.keys())
+        if len(ordered_bkts) > max_build_steps:
+            max_build_steps = len(ordered_bkts)
+        rem_steps = max_build_steps
+        rem_objs = len(records)
+        is_en_cfg = (cfg["language"] == "en")
+        for bi, bk in enumerate(ordered_bkts):
+            items = by_bkt[bk]
+            items.sort(key=lambda r: (r["depth"], 1 if r["name"] in cutaway_set else 0, round(r["min_z"], 2), r["name"]))
+            bkts_left = len(ordered_bkts) - bi - 1
+            if bkts_left == 0:
+                alloc = max(1, rem_steps)
+            else:
+                prop = int(round(rem_steps * (len(items) / max(1, rem_objs))))
+                alloc = max(1, min(len(items), prop, rem_steps - bkts_left))
+            rem_steps -= alloc
+            rem_objs -= len(items)
+            chunks = _chunk_list(items, alloc)
+            t_id, t_en = _SEMANTIC_CHAPTER_TITLES.get(bk, ("Konstruksi", "Construction"))
+            chapters.append({
+                "title": t_en if is_en_cfg else t_id,
+                "groups": [[it["name"] for it in ch] for ch in chunks],
+            })
     else:
         if order == "size_desc":
             records.sort(key=lambda r: (r["depth"], 1 if r["name"] in cutaway_set else 0, 1 if r["is_emissive"] else 0, -r["diag"], r["min_z"], r["name"]))
@@ -1372,52 +1884,60 @@ def _inspect_and_prepare_source_blend(cfg):
                 if sl:
                     chapters.append({"title": lbl, "groups": [[it["name"] for it in ch] for ch in sl]})
 
-    # Case 8: Pilih hero_mesh struktural aman (non-emissive, non-GN, bukan bidang tipis, & <= 25.000 poligon anti-freeze!)
-    min_h_hero = max(0.005, sz * 0.02)
-    safe_mesh_recs = [
-        r for r in records
-        if r["type"] == "MESH"
-        and not r["is_emissive"]
-        and not r["has_geo_nodes"]
-        and r["name"] not in cutaway_set
-        and r["size"][2] > min_h_hero
-        and r["polys"] <= _HERO_EDIT_MAX_POLYS
-    ]
-    non_rig_safe = [r for r in safe_mesh_recs if not r["is_rigged"]]
-    pool_hero = non_rig_safe or safe_mesh_recs
-    if not pool_hero:
-        pool_hero = [r for r in records if r["type"] == "MESH" and not r["has_geo_nodes"] and r["polys"] <= _HERO_EDIT_MAX_POLYS]
-    hero_mesh = max(pool_hero, key=lambda r: (r["volume"], r["polys"]))["name"] if pool_hero else None
+    # Pilih Multi-Stage Edit Heroes (1–5 sesuai preset) tersebar di lintas bab agar tutorial terasa hidup!
+    edit_heroes = []
+    chosen_edit_names = set()
+    max_edits = caps["edits"]
+    if pool_hero and max_edits > 0:
+        # Pass 1: pilih 1 hero terbesar dari masing-masing bab terlebih dahulu
+        for ch in chapters:
+            if len(edit_heroes) >= max_edits:
+                break
+            ch_cands = [
+                pool_hero_by_name[nm]
+                for grp in ch["groups"]
+                for nm in grp
+                if nm in pool_hero_by_name and nm not in chosen_edit_names
+            ]
+            if ch_cands:
+                best = max(ch_cands, key=lambda r: (r["volume"], r["polys"]))
+                chosen_edit_names.add(best["name"])
+                edit_heroes.append(_compute_edit_hero_spec(bpy.data.objects.get(best["name"]), best, len(edit_heroes)))
+        # Pass 2: bila bab lebih sedikit dari kuota preset, lengkapi dari hero terbesar tersisa
+        if len(edit_heroes) < max_edits:
+            rem_cands = sorted(
+                [r for r in pool_hero if r["name"] not in chosen_edit_names],
+                key=lambda r: (-r["volume"], -r["polys"]),
+            )
+            for best in rem_cands:
+                if len(edit_heroes) >= max_edits:
+                    break
+                chosen_edit_names.add(best["name"])
+                edit_heroes.append(_compute_edit_hero_spec(bpy.data.objects.get(best["name"]), best, len(edit_heroes)))
 
-    # Case 3: Jika tetap 1-3 objek utuh (sculpt / single-skin character), pakai face-by-face Mesh Build!
-    single_mesh_build = (len(records) <= 3 and any(r["type"] == "MESH" and not r["has_geo_nodes"] for r in records))
+    hero_mesh = edit_heroes[0]["name"] if edit_heroes else None
 
-    # Material reveal bertahap
-    emissive_names = [r["name"] for r in records if r["is_emissive"]]
-    solid_names = [r["name"] for r in records if not r["is_emissive"]]
-    material_groups = []
-    if mat_stages == 3 and solid_names and emissive_names:
-        mid = max(1, len(solid_names) // 2)
-        material_groups = [
-            {"label_id": "Material Preview: cat bodi utama, sasis & struktur", "label_en": "Material Preview: main body, chassis & structure", "names": solid_names[:mid]},
-            {"label_id": "Terapkan material detail, komponen, kaca & trim", "label_en": "Apply detail, hardware, glass & trim materials", "names": solid_names[mid:]},
-            {"label_id": "Nyalakan material emisi lampu LED & aksen RGB", "label_en": "Activate glowing LED & RGB emissive accents", "names": emissive_names},
-        ]
-    elif mat_stages == 2 and solid_names and emissive_names:
-        material_groups = [
-            {"label_id": "Material Preview: terapkan material bodi & struktur utama", "label_en": "Material Preview: apply main body & structural materials", "names": solid_names},
-            {"label_id": "Nyalakan seluruh material emisi lampu LED & RGB", "label_en": "Activate glowing LED & RGB emissive materials", "names": emissive_names},
-        ]
-    elif mat_stages == 2 and len(solid_names) >= 2:
-        mid = max(1, len(solid_names) // 2)
-        material_groups = [
-            {"label_id": "Material Preview: terapkan material bagian utama", "label_en": "Material Preview: apply primary materials", "names": solid_names[:mid]},
-            {"label_id": "Terapkan material detail & aksesoris pelengkap", "label_en": "Apply detail & finishing materials", "names": solid_names[mid:]},
-        ]
-    else:
-        material_groups = [
-            {"label_id": "Material Preview: terapkan seluruh material PBR asli", "label_en": "Material Preview: apply all original PBR materials", "names": [r["name"] for r in records]},
-        ]
+    # Pilih hingga 1–2 Focus Zoom sinematik pada bab pertengahan/akhir (High/Ultra)
+    focus_steps = []
+    if est_focus > 0 and len(chapters) >= 2:
+        focus_ch_indices = []
+        if len(chapters) >= 4 and est_focus >= 2:
+            focus_ch_indices = [len(chapters) // 2, len(chapters) - 1]
+        else:
+            focus_ch_indices = [len(chapters) - 1]
+        for fci in focus_ch_indices[:est_focus]:
+            ch = chapters[fci]
+            all_ch_names = [nm for grp in ch["groups"] for nm in grp]
+            if not all_ch_names:
+                continue
+            trigger_obj = ch["groups"][-1][-1]
+            focus_steps.append({
+                "trigger_obj": trigger_obj,
+                "target_names": all_ch_names[:16],
+                "title": ch["title"],
+                "label_id": f"Fokus detail: tinjau rakitan {ch['title']}",
+                "label_en": f"Detail focus: inspect {ch['title']} assembly",
+            })
 
     # Render contact_sheet.png 4 sudut bersih
     os.makedirs(os.path.join(out_dir, "renders"), exist_ok=True)
@@ -1462,10 +1982,22 @@ def _inspect_and_prepare_source_blend(cfg):
     )
 
     build_steps = sum(len(ch["groups"]) for ch in chapters)
-    total_steps = 2 + build_steps + (1 if hero_mesh else 0) + (1 if include_wire else 0) + len(material_groups) + 2
+    studio_steps = 5 if staged_studio else 1
+    total_steps = (
+        2
+        + build_steps
+        + len(edit_heroes)
+        + len(modifier_ramps)
+        + len(mechanical_tests)
+        + len(focus_steps)
+        + (1 if include_wire else 0)
+        + len(material_groups)
+        + studio_steps
+        + 1
+    )
 
     plan = {
-        "schema_version": 3,
+        "schema_version": 4,
         "source_format": source_format,
         "title": cfg["title"],
         "preset": preset,
@@ -1478,6 +2010,7 @@ def _inspect_and_prepare_source_blend(cfg):
         "auto_center": cfg["auto_center"],
         "interior_mode": interior_mode,
         "single_mesh_build": single_mesh_build,
+        "staged_studio": staged_studio,
         "auto_split_mode": split_mode,
         "has_rich_emissive": has_rich_emissive,
         "bounds": {
@@ -1491,6 +2024,11 @@ def _inspect_and_prepare_source_blend(cfg):
         "interior_lights": [l.name for l in interior_lights],
         "cutaway_objects": cutaway_names,
         "hero_mesh": hero_mesh,
+        "edit_heroes": edit_heroes,
+        "modifier_ramps": modifier_ramps,
+        "mechanical_tests": mechanical_tests,
+        "focus_steps": focus_steps,
+        "obj_hints": obj_hints,
         "include_wireframe": include_wire,
         "material_groups": material_groups,
         "chapters": chapters,
@@ -1668,17 +2206,108 @@ class ImportedBlendDemoDirector(core.DemoDirector):
 
         step = 3
         anim_mode = PLAN.get("anim", "mixed")
-        slide_h = max(0.01, min(1.4, radius * 0.28))
+        slide_h = max(0.015, min(1.35, radius * 0.28))
         use_click_each = PLAN.get("preset") in ("high", "ultra")
         use_mesh_build = bool(PLAN.get("single_mesh_build"))
+        obj_hints = PLAN.get("obj_hints") or {}
         n_chaps = max(1, len(PLAN["chapters"]))
+
+        # Siapkan antrean aksi sinematik kontekstual (aman walau urutan bab diubah via Edit Bab!)
+        pending_ramps = list(PLAN.get("modifier_ramps") or [])
+        if isinstance(PLAN.get("edit_heroes"), list):
+            pending_edits = list(PLAN["edit_heroes"])
+        elif PLAN.get("hero_mesh"):
+            pending_edits = [{"name": PLAN["hero_mesh"], "select_mode": "EDGE", "select_z_min": None, "sweep_pts": None}]
+        else:
+            pending_edits = []
+        pending_focus = list(PLAN.get("focus_steps") or [])
+
+        def _emit_modifier_ramp(mr, s_idx):
+            nm = mr["name"]
+            pretty = nm.replace("_", " ")
+            lbl = mr.get("label", "Modifier")
+            desc_r = (
+                f"{lbl} modifier: refine {pretty}"
+                if is_en
+                else f"Modifier {lbl}: haluskan kontur {pretty}"
+            )
+            self.add_modifier_ramp_phase(
+                lambda n=nm: self.objs.get(n),
+                mr["mod_name"],
+                mr["prop"],
+                mr["v0"],
+                mr["v1"],
+                s_idx,
+                desc_r,
+                shortcut=f"Modifier → {lbl}",
+                dur=1.85,
+                keys=("Ctrl", "B") if lbl == "Bevel" else ("Ctrl", "M"),
+                is_int=bool(mr.get("is_int")),
+                sweep_pts=mr.get("sweep_pts"),
+                focus_props_tab="MODIFIER",
+            )
+
+        def _emit_edit_hero(eh, s_idx):
+            nm = eh["name"]
+            pretty = nm.replace("_", " ")
+            smode = str(eh.get("select_mode", "EDGE")).upper()
+            z_min = eh.get("select_z_min")
+            sel_fn = None
+            if z_min is not None:
+                if smode == "FACE":
+                    sel_fn = (lambda f, zc=float(z_min): f.calc_center_median().z >= zc)
+                else:
+                    sel_fn = (lambda e, _v, zc=float(z_min): e.verts[0].co.z >= zc and e.verts[1].co.z >= zc)
+            # Dekatkan kamera ke objek hero secara sinematik sebelum masuk Edit Mode!
+            if eh.get("center") and eh.get("radius"):
+                h_dist = max(hero_dist * 0.42, min(hero_dist * 0.92, core.recommended_orbit_distance(float(eh["radius"]), margin=1.55)))
+                self.add_camera_glide(target=tuple(eh["center"]), pitch=hero_pitch, dist=h_dist, dur=0.72)
+            self.add_edit_mode_phase(
+                lambda n=nm: self.objs.get(n),
+                s_idx,
+                f"Edit Mode: inspect contours of {pretty}" if is_en else f"Edit Mode: periksa kontur & topologi {pretty}",
+                select_mode=smode,
+                selector_fn=sel_fn,
+                sweep_pts=eh.get("sweep_pts"),
+                dur=1.95,
+                shortcut="Tab → Edit Mode",
+                keys=("Tab", "3" if smode == "FACE" else "2"),
+                clean_modifiers=True,
+                exit_after=True,
+            )
+
+        def _emit_focus_step(fc, s_idx):
+            t_names = list(fc.get("target_names") or [])
+            desc_f = fc.get("label_en") if is_en else fc.get("label_id")
+            self.add_focus_phase(
+                s_idx,
+                desc_f or (f"Detail focus: {fc.get('title', 'assembly')}" if is_en else f"Fokus detail: {fc.get('title', 'rakitan')}"),
+                lambda nms=t_names: [self.objs[n] for n in nms if n in self.objs],
+                pitch=max(52.0, hero_pitch - 6.0),
+                margin=1.45,
+                dur=1.55,
+            )
+
+        # Pola sudut kamera dinamis antar bab agar presentasi 3D terasa sinematik seperti demo kustom
+        yaw_offsets = [0.0, 48.0, -42.0, 118.0, 175.0, -110.0, 28.0]
 
         for ch_idx, ch in enumerate(PLAN["chapters"], start=1):
             if ch_idx > 1:
                 self.add_chapter(ch_idx, total_chapters, ch["title"])
-                ch_yaw = front_yaw + ((ch_idx - 1) / n_chaps) * 145.0
-                ch_pitch = (54.0 if interior_mode else 70.0) if ch_idx <= 2 else (58.0 if interior_mode else 66.0)
-                self.add_camera_glide(target=center, yaw=ch_yaw, pitch=ch_pitch, dist=hero_dist * 0.96, dur=0.95)
+                ch_objs = [nm for grp in ch["groups"] for nm in grp]
+                ch_pts = [obj_hints[nm]["center"] for nm in ch_objs if nm in obj_hints and obj_hints[nm].get("center")]
+                if ch_pts:
+                    ch_tgt = (
+                        center[0] * 0.45 + (sum(p[0] for p in ch_pts) / len(ch_pts)) * 0.55,
+                        center[1] * 0.45 + (sum(p[1] for p in ch_pts) / len(ch_pts)) * 0.55,
+                        center[2] * 0.45 + (sum(p[2] for p in ch_pts) / len(ch_pts)) * 0.55,
+                    )
+                else:
+                    ch_tgt = center
+                y_off = yaw_offsets[(ch_idx - 1) % len(yaw_offsets)]
+                ch_yaw = front_yaw + y_off
+                ch_pitch = (54.0 if interior_mode else 71.0) if (ch_idx % 2 == 0) else (58.0 if interior_mode else 64.0)
+                self.add_camera_glide(target=ch_tgt, yaw=ch_yaw, pitch=ch_pitch, dist=hero_dist * 0.94, dur=0.90)
 
             for g_idx, names in enumerate(ch["groups"]):
                 def _get_group(nms=names):
@@ -1695,29 +2324,72 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                         else f"Rakit {len(names)} komponen ({lead}, dll.)"
                     )
 
-                if use_mesh_build:
+                all_curve_tubes = bool(names) and all(obj_hints.get(n, {}).get("curve_pts") for n in names)
+                is_hero_mb = (
+                    (not use_mesh_build)
+                    and anim_mode == "mixed"
+                    and len(names) <= 2
+                    and any(obj_hints.get(n, {}).get("mesh_build") for n in names)
+                )
+
+                if use_mesh_build or is_hero_mb:
                     self.add_mesh_build_phase(
                         _get_group,
                         step,
                         desc,
                         shortcut="Mesh Build → Face-by-Face",
-                        dur=2.5,
+                        dur=2.2 if is_hero_mb else 2.5,
                     )
+                elif all_curve_tubes and anim_mode != "scale":
+                    if len(names) == 1:
+                        cpts = obj_hints[names[0]]["curve_pts"]
+                        self.add_tube_phase(
+                            lambda n=names[0]: self.objs.get(n),
+                            step,
+                            desc,
+                            "Curve → Bevel",
+                            tuple(cpts[0]),
+                            tuple(cpts[1]),
+                            dur=1.65,
+                            keys=("Shift", "A"),
+                        )
+                    else:
+                        self.add_tubes_phase(
+                            lambda nms=names: [
+                                (self.objs[n], obj_hints[n]["curve_pts"][0], obj_hints[n]["curve_pts"][1])
+                                for n in nms if n in self.objs
+                            ],
+                            step,
+                            desc,
+                            shortcut="Curve → Bevel",
+                            stagger=0.22,
+                            dur=2.0,
+                        )
                 else:
                     pick = anim_mode
                     if pick == "mixed":
                         pick = "slide" if ((step + g_idx) % 2 == 0) else "scale"
                     if pick == "slide":
+                        # Exploded-View 3D cerdas: part kiri/kanan/depan/belakang meluncur dari sisi aslinya (cegah pasangan simetris bertabrakan!)
+                        nxs = [obj_hints[n].get("nx", 0.0) for n in names if n in obj_hints]
+                        is_sym_lr = (len(nxs) >= 2 and min(nxs) < -0.35 and max(nxs) > 0.35)
+                        lead_h = obj_hints.get(names[0], {})
+                        if is_sym_lr or not lead_h.get("slide"):
+                            s_off = (0.0, 0.0, slide_h)
+                            s_axis = "Z"
+                        else:
+                            s_off = tuple(lead_h["slide"])
+                            s_axis = str(lead_h.get("slide_axis", "Z"))
                         self.add_slide_assembly_phase(
                             _get_group,
                             step,
                             desc,
-                            shortcut="G+Z → Snap",
-                            slide_offset=(0.0, 0.0, slide_h),
-                            keys=("G", "Z"),
+                            shortcut=f"G+{s_axis} → Snap",
+                            slide_offset=s_off,
+                            keys=("G", s_axis),
                             stagger=0.14 if len(names) > 1 else 0.0,
                             click_each=use_click_each and len(names) > 1,
-                            dur=1.55,
+                            dur=1.50,
                         )
                     else:
                         self.add_scale_reveal_phase(
@@ -1729,29 +2401,72 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                             scale_from_center=True,
                             stagger=0.14 if len(names) > 1 else 0.0,
                             click_each=use_click_each and len(names) > 1,
-                            dur=1.55,
+                            dur=1.50,
                         )
                 step += 1
 
-        # Bab Akhir: Inspeksi, Material Asli Bertahap & Studio Showcase
-        self.add_chapter(total_chapters, total_chapters, "Materials & Studio" if is_en else "Material & Studio")
-        self.add_camera_glide(target=center, yaw=front_yaw, pitch=hero_pitch, dist=hero_dist, dur=1.0)
+                # Picu Modifier Ramp, Edit Mode hero, & Focus Zoom tepat setelah komponen terkait baru saja dirakit!
+                name_set = set(names)
+                if pending_ramps:
+                    rem_r = []
+                    for mr in pending_ramps:
+                        if mr["name"] in name_set:
+                            _emit_modifier_ramp(mr, step)
+                            step += 1
+                        else:
+                            rem_r.append(mr)
+                    pending_ramps = rem_r
+                if pending_edits:
+                    rem_e = []
+                    for eh in pending_edits:
+                        if eh["name"] in name_set:
+                            _emit_edit_hero(eh, step)
+                            step += 1
+                        else:
+                            rem_e.append(eh)
+                    pending_edits = rem_e
+                if pending_focus:
+                    rem_f = []
+                    for fc in pending_focus:
+                        if fc.get("trigger_obj") in name_set:
+                            _emit_focus_step(fc, step)
+                            step += 1
+                        else:
+                            rem_f.append(fc)
+                    pending_focus = rem_f
 
-        hero_name = PLAN.get("hero_mesh")
-        if hero_name:
-            self.add_edit_mode_phase(
-                lambda: self.objs.get(hero_name),
+        # Sapu bersih sisa aksi kontekstual (menjamin jumlah langkah selalu tepat 1..total_steps walau plan diedit manual!)
+        for mr in pending_ramps:
+            _emit_modifier_ramp(mr, step)
+            step += 1
+        for eh in pending_edits:
+            _emit_edit_hero(eh, step)
+            step += 1
+        for fc in pending_focus:
+            _emit_focus_step(fc, step)
+            step += 1
+
+        # Uji Gerak Mekanis Aman (ping_pong=True -> selalu kembali ke posisi/rotasi asli persis 0.0000m!)
+        for mt in (PLAN.get("mechanical_tests") or []):
+            m_names = list(mt.get("names") or [])
+            if mt.get("center"):
+                self.add_camera_glide(target=tuple(mt["center"]), yaw=front_yaw, pitch=hero_pitch, dist=hero_dist * 0.88, dur=0.75)
+            self.add_object_transform_phase(
+                lambda nms=m_names: [self.objs[n] for n in nms if n in self.objs],
                 step,
-                f"Edit Mode: inspect topology of {hero_name.replace('_', ' ')}" if is_en else f"Edit Mode: periksa kontur & topologi {hero_name.replace('_', ' ')}",
-                select_mode="EDGE",
-                selector_fn=None,
+                mt.get("label_en") if is_en else mt.get("label_id"),
+                rot_delta_deg=tuple(mt.get("rot_delta_deg") or (0.0, 0.0, 0.0)),
+                loc_delta=tuple(mt.get("loc_delta") or (0.0, 0.0, 0.0)),
+                ping_pong=True,
                 dur=2.0,
-                shortcut="Tab → Edit Mode",
-                keys=("Tab", "2"),
-                clean_modifiers=True,
-                exit_after=True,
+                shortcut="R → Uji Gerak" if not is_en else "R → Motion Test",
+                keys=("R",),
             )
             step += 1
+
+        # Bab Akhir: Inspeksi Wireframe, Material PBR Bertahap (1-6 tahap) & Studio Showcase
+        self.add_chapter(total_chapters, total_chapters, "Materials & Studio" if is_en else "Material & Studio")
+        self.add_camera_glide(target=center, yaw=front_yaw, pitch=hero_pitch, dist=hero_dist, dur=1.0)
 
         if PLAN.get("include_wireframe"):
             self.add_wireframe_inspect_phase(
@@ -1762,7 +2477,7 @@ class ImportedBlendDemoDirector(core.DemoDirector):
             )
             step += 1
 
-        # Pemulihan Material Asli Bertahap
+        # Pemulihan Material Asli Bertahap (hingga 5-6 tahap di Ultra!)
         mat_groups = PLAN.get("material_groups") or [
             {"label_id": "Material Preview: terapkan seluruh material PBR asli", "label_en": "Material Preview: apply all original PBR materials", "names": PLAN["object_names"]}
         ]
@@ -1805,19 +2520,40 @@ class ImportedBlendDemoDirector(core.DemoDirector):
                     st["done"] = True
                     self.hud.target_badge = "✓ Material Preview" if first_pass else core._tr(self.lang, "mat_applied")
 
-            self.add_phase(2.1 if is_first else 1.85, _m_start, _m_tick)
+            self.add_phase(2.0 if is_first else 1.75, _m_start, _m_tick)
             step += 1
 
-        # Pulihkan Subsurf penuh sebelum Rendered Studio
+        # Pulihkan Subsurf penuh sebelum Studio Showcase
         self.add_phase(0.05, lambda: core.set_subsurf_preview_mode(self.col, preview=False), scale_by_speed=False)
+
+        # Studio 4-Langkah Bertahap (High/Ultra: Lantai -> Key -> Fill -> Rim -> Rendered) atau 1-Tahap (Low/Medium)
+        if PLAN.get("staged_studio"):
+            stage_specs = [
+                ("floor", "Pasang lantai cyclorama Studio" if not is_en else "Add Studio cyclorama floor", "Shift+A → Floor"),
+                ("key", "Pasang Lampu Key utama Studio" if not is_en else "Add Studio Key Light", "Shift+A → Key Light"),
+                ("fill", "Pasang Lampu Fill pelembut bayangan" if not is_en else "Add Studio Fill Light", "Shift+A → Fill Light"),
+                ("rim", "Pasang Lampu Rim aksen siluet" if not is_en else "Add Studio Rim Light", "Shift+A → Rim Light"),
+            ]
+            for stg_key, stg_desc, stg_sc in stage_specs:
+                self.add_studio_stage_phase(
+                    step,
+                    stg_desc,
+                    self.col,
+                    self.studio_col,
+                    stage=stg_key,
+                    mat_floor_fn=(lambda: self.floor_mat) if stg_key == "floor" else None,
+                    dur=1.45,
+                    shortcut=stg_sc,
+                )
+                step += 1
 
         self.add_rendered_studio_phase(
             step,
-            "Auto-Studio: lighting & Rendered mode" if is_en else "Pasang Auto-Studio & aktifkan mode Rendered",
+            "Auto-Studio: lighting & Rendered mode" if is_en else "Aktifkan kamera hero & mode Rendered Studio",
             self.col,
             self.studio_col,
             lambda: self.floor_mat,
-            dur=2.3,
+            dur=2.2,
         )
 
         def _post_studio_tune():

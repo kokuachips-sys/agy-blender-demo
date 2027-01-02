@@ -55,11 +55,11 @@ Semua gambar berikut dihasilkan secara prosedural langsung di Blender 5.3 melalu
       <ul>
         <li>Jalan otomatis sebagai <strong>Sidecar Panel</strong> Antigravity <em>dan</em> server mandiri (<code>http://127.0.0.1:24280</code>) via shortcut Desktop / <a href="./Buka%20Pengaturan.bat">Buka Pengaturan.bat</a>.</li>
         <li>Pilih preset <strong>Low / Medium / High / Ultra</strong> satu klik, slider kecepatan (<code>0.5×–3.0×</code>), GPU backend (<code>OpenGL</code>/<code>Vulkan</code>), bahasa HUD (<code>ID</code>/<code>EN</code>), serta <strong>9 sakelar fitur</strong>.</li>
-        <li><strong>Galeri Demo Lokal:</strong> <strong>+ Import Model 3D Universal</strong> (<code>.blend</code>/<code>.glb</code>/<code>.gltf</code>/<code>.fbx</code>/<code>.obj</code>/<code>.stl</code>), <strong>Editor Bab Drag-and-Drop</strong>, <strong>+ Demo Contoh 1-Klik</strong>, <strong>Export ZIP Portabel</strong>, <strong>Update Thumbnail</strong>, <strong>Pemutar Video <code>Putar MP4</code></strong> (16:9 &amp; 9:16 Shorts), <strong>Render HQ</strong>, <strong>Export GLB/SRT</strong>, <strong>Backup/Restore Pengaturan JSON</strong>, <strong>Self-Update 1-Klik</strong>, &amp; <strong>Kalibrasi UI Global</strong>.</li>
+        <li><strong>Galeri Demo Lokal:</strong> <strong>+ Import Model 3D Universal (Cinematic Auto-Director)</strong> (<code>.blend</code>/<code>.glb</code>/<code>.gltf</code>/<code>.fbx</code>/<code>.obj</code>/<code>.stl</code> — otomatis multi-bab semantik, 1–5 Edit Mode hero, Modifier Ramp, Uji Mekanis roda/pintu/laci, PBR 6-tahap, Exploded-View 3D, Mesh Build, &amp; Studio 4-Lampu), <strong>Editor Bab Drag-and-Drop</strong>, <strong>+ Demo Contoh 1-Klik</strong>, <strong>Export ZIP Portabel</strong>, <strong>Update Thumbnail</strong>, <strong>Pemutar Video <code>Putar MP4</code></strong> (16:9 &amp; 9:16 Shorts), <strong>Render HQ</strong>, <strong>Export GLB/SRT</strong>, <strong>Backup/Restore Pengaturan JSON</strong>, <strong>Self-Update 1-Klik</strong>, &amp; <strong>Kalibrasi UI Global</strong>.</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>Core Engine v0.28.0 &amp; PBR v0.5.1</h3>
+      <h3>Core Engine v0.29.0 &amp; PBR v0.5.1</h3>
       <ul>
         <li>Proyeksi kursor 3D &amp; tombol UI sadar <strong>Per-Monitor DPI v2</strong> dengan <strong>kalibrasi 3 lapis</strong>, <strong>i18n HUD (ID/EN)</strong>, generator subtitle <strong>.SRT &amp; YouTube Chapters</strong>, rotasi <code>QUATERNION</code>, serta NumPy calibration &amp; O(N) audit.</li>
         <li>Animasi lengkap: Scale Reveal (<code>click_each</code>), Slide Assembly, Mesh Build per-face, Tube/Curve, Modifier Ramp, Boolean Multi-Cutter, <strong>Real Edit Mode</strong>, Uji Mekanis, Wireframe, PBR Bertahap, Studio 4-Lampu, &amp; Orbit 360°.</li>
@@ -91,7 +91,7 @@ flowchart LR
     R --> CFG
     R --> GEN["Generasi model_geometry.py & model_demo.py"]
     GEN --> QA["Headless-First QA (run_headless_check.py + Contact Sheet)"]
-    QA -->|AUDIT PASS| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.28.0)"]
+    QA -->|AUDIT PASS| OUT["Folder Demo 100% Portabel (Jalankan Demo.bat + Core v0.29.0)"]
     OUT --> BL["Blender 4.x / 5.x + Win32 Cursor & HUD + .blend"]
 ```
 
@@ -212,14 +212,14 @@ agy-blender-demo/
 │       └── ui.html                          # Antarmuka host-native Blender Demo Studio
 └── skills/
     └── blender-guided-demo/
-        ├── SKILL.md                         # Panduan workflow engine v0.28.0
+        ├── SKILL.md                         # Panduan workflow engine v0.29.0
         ├── references/blender5-notes.md
         ├── scripts/
-        │   ├── blender_demo_core.py         # Core engine v0.28.0 (live timer HUD, i18n, SRT)
+        │   ├── blender_demo_core.py         # Core engine v0.29.0 (live timer HUD, i18n, SRT)
         │   ├── blender_demo_materials.py    # Library PBR v0.5.1 (Carbon, Brushed, Flakes)
         │   ├── Jalankan Demo.bat            # Launcher portabel tiap proyek demo
         │   ├── run_headless_check.py        # Runner QA headless + generator --export-srt
-        │   ├── import_blend_to_demo.py      # Konverter universal .blend/.glb/.gltf/.fbx/.obj/.stl
+        │   ├── import_blend_to_demo.py      # Konverter universal + Cinematic Auto-Director 3D
         │   ├── export_glb.py                # Exporter glTF 2.0 (.glb) headless (cutaway + rig safe)
         │   ├── render_hq.py                 # Renderer Cycles HQ Auto-GPU/CPU denoised headless
         │   ├── render_sheet.py              # Re-renderer cepat contact_sheet.png 4 sudut headless

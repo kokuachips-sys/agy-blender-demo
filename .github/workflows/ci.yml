@@ -325,6 +325,15 @@ jobs:
                     assert.ok(glbSrc27.includes('_realize_gn_instances_to_mesh') && glbSrc27.includes('export_rest_position_armature') && glbSrc27.includes('m_orig = getattr(m, \x22original\x22'), 'export_glb.py missing v0.28.0 unrealized GN realization, COW material resolve, or posed armature export');
                     const hqSrc28 = fs.readFileSync('skills/blender-guided-demo/scripts/render_hq.py', 'utf8');
                     assert.ok(hqSrc28.includes('core.compute_bounds(') && ttSrc27.includes('core.compute_bounds('), 'render_hq.py & render_turntable.py must delegate visible bounds to core.compute_bounds()');
+                    // Regression tests (v0.29.0): Universal Cinematic Auto-Director (schema_version 4) & Edit Bab total_steps parity
+                    assert.ok(impSrc23.includes('_PRESET_CINEMATIC_CAPS') && impSrc23.includes('_has_token') && impSrc23.includes('_classify_material_category') && impSrc23.includes('_semantic_chapter_bucket') && impSrc23.includes('_compute_edit_hero_spec') && impSrc23.includes('_detect_modifier_ramps') && impSrc23.includes('_detect_mechanical_tests') && impSrc23.includes('_compute_obj_hints'), 'import_blend_to_demo.py missing v0.29.0 Cinematic Auto-Director helpers');
+                    assert.ok(mainSrc21.includes('editCount') && mainSrc21.includes('modRampCount') && mainSrc21.includes('mechCount') && mainSrc21.includes('focusCount') && mainSrc21.includes('studioSteps'), 'main.mjs handlePutProjectPlan missing v0.29.0 schema v4 step formula');
+                    const v4PlanObj = { schema_version: 4, title: 'AutoDir V4', total_steps: 20, include_wireframe: true, staged_studio: true, object_names: ['A', 'B', 'C'], chapters: [{ title: 'C1', groups: [['A']] }, { title: 'C2', groups: [['B'], ['C']] }], edit_heroes: [{ obj: 'A' }, { obj: 'B' }], modifier_ramps: [{ obj: 'C' }], mechanical_tests: [{ objs: ['A'] }], focus_steps: [{ obj: 'B' }], material_groups: [{ objects: ['A'] }, { objects: ['B'] }, { objects: ['C'] }] };
+                    fs.writeFileSync(bomPlan, JSON.stringify(v4PlanObj), 'utf8');
+                    const v4Put = await (await fetch(base + '/api/projects/plan', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project: 'ci_demo', chapters: [v4PlanObj.chapters[1], v4PlanObj.chapters[0]], include_wireframe: false }) })).json();
+                    assert.equal(v4Put.ok, true, 'PUT /api/projects/plan schema v4 must succeed');
+                    // 2 intro + 3 build + 2 edit + 1 ramp + 1 mech + 1 focus + 0 wire + 3 mat + 5 studio (floor/key/fill/rim/rendered) + 1 final = 19
+                    assert.equal(v4Put.plan.total_steps, 19, 'Expected exact schema v4 total_steps=19 after Edit Bab reorder + wireframe off');
                   } finally {
                     fs.rmSync(secretOut, { recursive: true, force: true });
                   }
